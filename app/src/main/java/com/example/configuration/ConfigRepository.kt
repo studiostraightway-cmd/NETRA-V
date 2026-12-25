@@ -1,0 +1,256 @@
+package com.example.configuration
+
+import androidx.room.withTransaction
+import com.example.security.LogRedactor
+import com.example.security.SecureStorage
+import com.example.storage.ConfigurationEntity
+import com.example.storage.ServerEntity
+import com.example.storage.SourceEntity
+import com.example.storage.YaldaDatabase
+import kotlinx.coroutines.flow.Flow
+
+/**
+ * Coordinates atomic storage of sources, versioned encrypted configurations,
+ * deduplicated servers, and configuration rollback.
+ */
+class ConfigRepository(
+    private val db: YaldaDatabase,
+    private val secureStorage: SecureStorage
+) {
+    val sources: Flow<List<SourceEntity>> = db.sourceDao().observeAll()
+    val servers: Flow<List<ServerEntity>> = db.serverDao().observeAll()
+
+    fun observeRevisions(sourceId: Long): Flow<List<ConfigurationEntity>> =
+        db.configurationDao().observeBySource(sourceId)
+
+    suspend fun getAllSources(): List<SourceEntity> = db.sourceDao().getAll()
+    suspend fun getAllServers(): List<ServerEntity> = db.serverDao().getAll()
+    suspend fun getServerById(id: Long): ServerEntity? = db.serverDao().getById(id)
+    suspend fun getSourceById(id: Long): SourceEntity? = db.sourceDao().getById(id)
+
+    suspend fun addSource(
+        name: String,
+        description: String,
+        sourceType: String,
+        url: String,
+        autoUpdate: Boolean = true,
+        updateIntervalHours: Int = 6
+    ): Long {
+        return db.sourceDao().insert(
+            SourceEntity(
+                name = name.trim().ifEmpty { "Subscription" }.take(80),
+                description = description.trim().take(240),
+                sourceType = sourceType,
+                url = url.trim(),
+                enabled = true,
+                autoUpdate = autoUpdate,
+                updateIntervalHours = updateIntervalHours.coerceIn(1, 168),
+                lastStatus = "PENDING"
+            )
+        )
+    }
+
+    suspend fun updateSourceMetadata(source: SourceEntity) {
+        db.sourceDao().update(source)
+    }
+
+    suspend fun setSourceEnabled(sourceId: Long, enabled: Boolean) {
+        db.sourceDao().setEnabled(sourceId, enabled)
+    }
+
+    suspend fun deleteSource(sourceId: Long) {
+        db.sourceDao().deleteById(sourceId)
+    }
+
+    /**
+     * Inserts missing curated preset URL sources without duplicating existing ones.
+     * Returns number of newly added sources.
+     */
+    suspend fun restoreDefaultSources(): Int {
+        val existingUrls = db.sourceDao().getAll().map { it.url.trim().lowercase() }.toSet()
+        var added = 0
+        for (preset in com.example.subscriptions.DefaultSources.presets) {
+            if (preset.url.trim().lowercase() !in existingUrls) {
+                db.sourceDao().insert(
+                    SourceEntity(
+                        name = preset.name,
+                        description = preset.description,
+                        sourceType = "URL",
+                        url = preset.url,
+                        enabled = true,
+                        autoUpdate = true,
+                        updateIntervalHours = 6,
+                        lastStatus = "PENDING",
+                        detectedFormat = preset.category
+                    )
+                )
+                added++
+            }
+        }
+        return added
+    }
+
+    suspend fun ensureDefaultSourcesIfEmpty(): Int {
+        return if (db.sourceDao().getAll().isEmpty()) {
+            restoreDefaultSources()
+        } else 0
+    }
+
+    /**
+     * Parses, validates, deduplicates, stores a new immutable config revision (encrypted at rest),
+     * and atomically updates the source's servers without affecting other sources.
+     */
+    suspend fun ingestRawConfig(sourceId: Long, rawContent: String): ParseReport {
+        val source = db.sourceDao().getById(sourceId)
+            ?: throw IllegalArgumentException("Source $sourceId not found")
+        val existingOtherFingerprints = db.serverDao().getAll()
+            .filter { it.sourceId != sourceId }
+            .map { it.fingerprint }
+            .toSet()
+        val previousConfig = db.configurationDao().getLatest(sourceId)
+
+        val report = ConfigParser.parse(
+            raw = rawContent,
+            existingFingerprints = existingOtherFingerprints,
+            previousValidCount = source.validCount,
+            previousBytes = previousConfig?.byteSize ?: 0
+        )
+
+        val now = System.currentTimeMillis()
+        val byteSize = rawContent.toByteArray(Charsets.UTF_8).size
+        val nextVersion = (db.configurationDao().getMaxVersion(sourceId) ?: 0) + 1
+        val encryptedPayload = secureStorage.encrypt(rawContent)
+
+        db.withTransaction {
+            db.configurationDao().deactivateAllForSource(sourceId)
+            db.configurationDao().insert(
+                ConfigurationEntity(
+                    sourceId = sourceId,
+                    version = nextVersion,
+                    format = report.detectedFormat.name,
+                    encryptedContent = encryptedPayload,
+                    contentHash = report.contentHash,
+                    byteSize = byteSize,
+                    isActive = true,
+                    summary = "${report.validNodes.size} valid, ${report.duplicateCount} dup, ${report.invalidEntries.size} invalid",
+                    createdAt = now
+                )
+            )
+
+            // Replace only this source's servers while preserving health metrics for matching fingerprints
+            val existingThisSource = db.serverDao().getBySource(sourceId).associateBy { it.fingerprint }
+            val incomingFingerprints = report.validNodes.map { it.fingerprint }.toSet()
+
+            for ((fp, oldServer) in existingThisSource) {
+                if (fp !in incomingFingerprints) {
+                    db.serverDao().deleteById(oldServer.id)
+                }
+            }
+
+            for (node in report.validNodes) {
+                val existing = existingThisSource[node.fingerprint]
+                if (existing != null) {
+                    db.serverDao().update(
+                        existing.copy(
+                            name = node.name,
+                            host = node.host,
+                            port = node.port,
+                            countryCode = node.countryCode,
+                            countryName = node.countryName,
+                            network = node.network,
+                            tlsEnabled = node.tlsEnabled,
+                            encryptedRawConfig = secureStorage.encrypt(node.rawConfig)
+                        )
+                    )
+                } else {
+                    db.serverDao().insertIgnore(
+                        ServerEntity(
+                            sourceId = sourceId,
+                            fingerprint = node.fingerprint,
+                            name = node.name,
+                            protocol = node.protocol.name,
+                            host = node.host,
+                            port = node.port,
+                            countryCode = node.countryCode,
+                            countryName = node.countryName,
+                            network = node.network,
+                            tlsEnabled = node.tlsEnabled,
+                            encryptedRawConfig = secureStorage.encrypt(node.rawConfig),
+                            isValid = true,
+                            healthStatus = "UNKNOWN"
+                        )
+                    )
+                }
+            }
+
+            val status = when {
+                report.validNodes.isEmpty() && report.duplicateCount == 0 -> "ERROR"
+                report.anomalyWarning != null || report.invalidEntries.isNotEmpty() -> "WARNING"
+                else -> "OK"
+            }
+
+            val errorSummary = if (report.invalidEntries.isNotEmpty()) {
+                LogRedactor.redact(report.invalidEntries.take(3).joinToString(" | "))
+            } else null
+
+            db.sourceDao().update(
+                source.copy(
+                    lastUpdatedAt = now,
+                    lastStatus = status,
+                    lastError = errorSummary,
+                    detectedFormat = report.detectedFormat.name,
+                    extractedCount = report.extractedNodes.size,
+                    validCount = report.validNodes.size,
+                    duplicateCount = report.duplicateCount,
+                    invalidCount = report.invalidEntries.size,
+                    incompleteCount = report.incompleteCount,
+                    lastContentHash = report.contentHash,
+                    anomalyWarning = report.anomalyWarning
+                )
+            )
+        }
+
+        return report
+    }
+
+    suspend fun recordSourceError(sourceId: Long, errorMessage: String) {
+        val source = db.sourceDao().getById(sourceId) ?: return
+        db.sourceDao().update(
+            source.copy(
+                lastUpdatedAt = System.currentTimeMillis(),
+                lastStatus = "ERROR",
+                lastError = LogRedactor.redact(errorMessage).take(240)
+            )
+        )
+    }
+
+    /**
+     * Rolls a source back to a previously saved configuration revision.
+     */
+    suspend fun rollbackToRevision(sourceId: Long, configId: Long): ParseReport? {
+        val revisions = db.configurationDao().getBySource(sourceId)
+        val target = revisions.firstOrNull { it.id == configId } ?: return null
+        val raw = runCatching { secureStorage.decrypt(target.encryptedContent) }.getOrNull() ?: return null
+        val report = ingestRawConfig(sourceId, raw)
+        db.withTransaction {
+            db.configurationDao().deactivateAllForSource(sourceId)
+            db.configurationDao().activate(configId)
+        }
+        return report
+    }
+
+    suspend fun decryptNodeConfig(server: ServerEntity): String {
+        return runCatching { secureStorage.decrypt(server.encryptedRawConfig) }.getOrDefault("")
+    }
+
+    suspend fun updateServerHealth(server: ServerEntity) {
+        db.serverDao().update(server)
+    }
+
+    suspend fun markLastSuccessful(serverId: Long) {
+        db.withTransaction {
+            db.serverDao().clearLastSuccessful()
+            db.serverDao().markLastSuccessful(serverId)
+        }
+    }
+}

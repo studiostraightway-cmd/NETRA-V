@@ -1,0 +1,6 @@
+{
+  "name": "NETRA VPN",
+  "description": "NETRA VPN — sleek, privacy-first Android VPN client with Neon Purple & Electric Blue adaptive UI, multi-source YAML/URI management, smart server scoring, diagnostics, and reports.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
