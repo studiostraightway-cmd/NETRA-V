@@ -17,12 +17,12 @@ val escapedAuthBaseUrl = configuredAuthBaseUrl.replace("\\", "\\\\").replace("\"
 
 android {
   namespace = "com.example"
-  compileSdk { version = release(37) { minorApiLevel = 0 } }
+  compileSdk { version = release(36) { minorApiLevel = 0 } }
 
   defaultConfig {
     applicationId = "com.aistudio.yaldavpn.kqzmpw"
     minSdk = 24
-    targetSdk = 37
+    targetSdk = 36
     ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     versionCode = 4
     versionName = "1.4"
