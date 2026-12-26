@@ -139,21 +139,27 @@ class ConcordAdapter(private val workDir: File) : CoreInterface {
             appliedEngine = true
             engineStarted = true
 
-            // The generated profile places the chosen node in NETRA-PRIMARY.
-            runCatching {
-                val groupsResult = core.call("proxy.groups", JSONObject(), 15_000L)
-                val groups = groupsResult.optJSONArray("groups") ?: JSONArray()
-                val hasNetraGroup = (0 until groups.length()).any { index ->
-                    groups.optJSONObject(index)?.optString("name") == "NETRA-PRIMARY"
-                }
-                if (hasNetraGroup) {
-                    core.call(
-                        "proxy.select",
-                        JSONObject().put("group", "NETRA-PRIMARY").put("proxy", request.nodeName),
-                        15_000L
-                    )
-                }
-            }.onFailure { log("WARN", "Node selection confirmation unavailable: ${it.message}") }
+            // Never report a live tunnel for a node that Concord quarantined or refused.
+            val groupsResult = core.call("proxy.groups", JSONObject(), 15_000L)
+            val groups = groupsResult.optJSONArray("groups") ?: JSONArray()
+            val hasNetraGroup = (0 until groups.length()).any { index ->
+                groups.optJSONObject(index)?.optString("name") == "NETRA-PRIMARY"
+            }
+            if (!hasNetraGroup) {
+                throw IOException("Concord did not accept the selected node into NETRA-PRIMARY")
+            }
+            val nodes = groupsResult.optJSONArray("nodes") ?: JSONArray()
+            val nodeAvailable = (0 until nodes.length()).any { index ->
+                nodes.optJSONObject(index)?.optString("name") == request.nodeName
+            }
+            if (!nodeAvailable) {
+                throw IOException("Concord quarantined or does not support node '${request.nodeName}'")
+            }
+            core.call(
+                "proxy.select",
+                JSONObject().put("group", "NETRA-PRIMARY").put("proxy", request.nodeName),
+                15_000L
+            )
 
             // The VPN service created a detached duplicate; transfer its ownership to Concord once.
             detachedFd = YaldaVpnService.consumePendingNativeTunFd(request.tunFd)
