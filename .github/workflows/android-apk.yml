@@ -61,7 +61,7 @@ jobs:
         env:
           CARGO_BUILD_JOBS: 2
           ANDROID_API: 24
-        run: ./scripts/build-concord-android.sh
+        run: bash ./scripts/build-concord-android.sh
 
       - name: Verify native libraries before APK assembly
         shell: bash
