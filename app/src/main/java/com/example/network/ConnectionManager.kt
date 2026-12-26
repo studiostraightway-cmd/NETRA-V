@@ -2,6 +2,7 @@ package com.example.network
 
 import android.content.Context
 import android.os.Build
+import com.example.configuration.ClashRuntimeConfigBuilder
 import com.example.configuration.ConfigRepository
 import com.example.core.CoreManager
 import com.example.core.CoreStartRequest
@@ -254,10 +255,44 @@ class ConnectionManager(
             return@withLock
         }
 
-        val rawConfig = configRepository.decryptNodeConfig(chosen)
+        val rawNodeConfig = configRepository.decryptNodeConfig(chosen)
+        val runtimeConfig = when (val built = ClashRuntimeConfigBuilder.build(
+            rawProxyBlock = rawNodeConfig,
+            nodeName = chosen.name,
+            dnsPrimary = settings.dnsPrimary,
+            dnsSecondary = settings.dnsSecondary,
+            ipv6Enabled = settings.ipv6Policy.uppercase() in setOf("BLOCK", "TUNNEL")
+        )) {
+            is ClashRuntimeConfigBuilder.Result.Success -> built.profileYaml
+            is ClashRuntimeConfigBuilder.Result.Failure -> {
+                val error = built.reason
+                runCatching { context.startService(YaldaVpnService.stopTunnelIntent(context)) }
+                _state.value = _state.value.copy(
+                    phase = ConnectionPhase.ERROR,
+                    statusMessage = error,
+                    lastError = error,
+                    killSwitchState = KillSwitchPolicy.evaluate(ksConfig, tunnelActive = false, isRecovering = false)
+                )
+                return@withLock
+            }
+        }
+
+        val validation = coreManager.validateConfig(runtimeConfig, chosen.protocol)
+        if (!validation.valid) {
+            val error = LogRedactor.redact(validation.message)
+            runCatching { context.startService(YaldaVpnService.stopTunnelIntent(context)) }
+            _state.value = _state.value.copy(
+                phase = ConnectionPhase.ERROR,
+                statusMessage = error,
+                lastError = error,
+                killSwitchState = KillSwitchPolicy.evaluate(ksConfig, tunnelActive = false, isRecovering = false)
+            )
+            return@withLock
+        }
+
         val coreResult = coreManager.start(
             CoreStartRequest(
-                nodeConfigRaw = rawConfig,
+                nodeConfigRaw = runtimeConfig,
                 nodeName = chosen.name,
                 protocol = chosen.protocol,
                 tunFd = tunFd,
@@ -270,6 +305,36 @@ class ConnectionManager(
         )
 
         if (coreResult.state == CoreState.RUNNING) {
+            runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    context.startService(YaldaVpnService.markEngineConnectedIntent(context, chosen.name))
+                } else {
+                    context.startService(YaldaVpnService.markEngineConnectedIntent(context, chosen.name))
+                }
+            }
+            val engineConfirmed = kotlinx.coroutines.withTimeoutOrNull(3_000L) {
+                var current = YaldaVpnService.serviceState.value
+                while (!current.engineConnected && current.lastError == null) {
+                    delay(50L)
+                    current = YaldaVpnService.serviceState.value
+                }
+                current.engineConnected
+            } == true
+
+            if (!engineConfirmed) {
+                coreManager.stop()
+                runCatching { context.startService(YaldaVpnService.stopTunnelIntent(context)) }
+                val error = YaldaVpnService.serviceState.value.lastError
+                    ?: "Android VPN service did not confirm the Concord tunnel."
+                _state.value = _state.value.copy(
+                    phase = ConnectionPhase.ERROR,
+                    statusMessage = error,
+                    lastError = error,
+                    killSwitchState = KillSwitchPolicy.evaluate(ksConfig, tunnelActive = false, isRecovering = false)
+                )
+                return@withLock
+            }
+
             configRepository.markLastSuccessful(chosen.id)
             configRepository.updateServerHealth(chosen.copy(consecutiveFailures = 0, cooldownUntil = 0L))
             _state.value = ConnectionUiState(
