@@ -62,6 +62,10 @@ for entry in "armeabi-v7a:armv7-linux-androideabi" "arm64-v8a:aarch64-linux-andr
   [[ -s "$ROOT/native-libs/$abi/libconcord.so" ]] || {
     echo "Missing libconcord.so for $abi" >&2; exit 4;
   }
+  # The linker uses this file through CONCORD_LIB_DIR, but cargo-ndk only copies
+  # the JNI crate output. Explicitly package the matching core beside libcore_jni.so.
+  mkdir -p "$ROOT/app/src/main/jniLibs/$abi"
+  install -m 0644 "$ROOT/native-libs/$abi/libconcord.so" "$ROOT/app/src/main/jniLibs/$abi/libconcord.so"
   echo "==> Build JNI bridge for $abi"
   (
     cd "$BUILD_ROOT/native-jni"
