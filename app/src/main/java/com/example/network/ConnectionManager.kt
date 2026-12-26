@@ -261,7 +261,9 @@ class ConnectionManager(
             nodeName = chosen.name,
             dnsPrimary = settings.dnsPrimary,
             dnsSecondary = settings.dnsSecondary,
-            ipv6Enabled = settings.ipv6Policy.uppercase() in setOf("BLOCK", "TUNNEL")
+            ipv6Enabled = settings.ipv6Policy.equals("TUNNEL", ignoreCase = true),
+            socksPort = settings.socksPort,
+            httpPort = settings.httpPort
         )) {
             is ClashRuntimeConfigBuilder.Result.Success -> built.profileYaml
             is ClashRuntimeConfigBuilder.Result.Failure -> {
