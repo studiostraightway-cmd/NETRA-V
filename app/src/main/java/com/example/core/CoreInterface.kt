@@ -1,19 +1,10 @@
 package com.example.core
 
 /**
- * Pluggable Core Adapter contract enabling Concord as the primary engine
- * while allowing future cores (e.g., sing-box, Xray) without modifying UI or ConnectionManager.
+ * Pluggable Core Adapter contract enabling Concord as the primary engine.
  */
 enum class CoreState {
-    UNINITIALIZED,
-    INITIALIZING,
-    READY,
-    STARTING,
-    RUNNING,
-    STOPPING,
-    STOPPED,
-    ERROR,
-    NATIVE_LIBRARY_MISSING
+    UNINITIALIZED, INITIALIZING, READY, STARTING, RUNNING, STOPPING, STOPPED, ERROR, NATIVE_LIBRARY_MISSING
 }
 
 data class CoreCapabilities(
@@ -45,17 +36,8 @@ data class CoreStatistics(
     val isRealTelemetry: Boolean = false
 )
 
-data class CoreConfigValidation(
-    val supported: Boolean,
-    val valid: Boolean,
-    val message: String
-)
-
-data class CoreHealthResult(
-    val healthy: Boolean,
-    val state: CoreState,
-    val details: String
-)
+data class CoreConfigValidation(val supported: Boolean, val valid: Boolean, val message: String)
+data class CoreHealthResult(val healthy: Boolean, val state: CoreState, val details: String)
 
 data class CoreStartRequest(
     val nodeConfigRaw: String,
@@ -80,7 +62,7 @@ interface CoreInterface {
     suspend fun restart(request: CoreStartRequest): CoreStatus
     fun getStatus(): CoreStatus
     fun getStatistics(): CoreStatistics
-    fun validateConfig(rawConfig: String, protocol: String): CoreConfigValidation
+    suspend fun validateConfig(rawConfig: String, protocol: String): CoreConfigValidation
     fun getLogs(limit: Int = 100): List<String>
     fun clearLogs()
     suspend fun healthCheck(): CoreHealthResult
