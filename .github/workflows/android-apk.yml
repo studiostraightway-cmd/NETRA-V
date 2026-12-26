@@ -1,0 +1,102 @@
+name: NETRA-V Android APK Build
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: netra-android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-debug-apk:
+    name: Build native Concord and Android APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Checkout NETRA-V
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK and pinned NDK
+        shell: bash
+        run: |
+          sdkmanager --install \
+            "platforms;android-37" \
+            "build-tools;36.0.0" \
+            "ndk;27.2.12479018" \
+            "cmake;3.22.1"
+          echo "ANDROID_NDK_HOME=${ANDROID_HOME}/ndk/27.2.12479018" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=${ANDROID_HOME}/ndk/27.2.12479018" >> "$GITHUB_ENV"
+
+      - name: Set up Rust for Android ABIs
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: armv7-linux-androideabi,aarch64-linux-android
+
+      - name: Install cargo-ndk
+        run: cargo install cargo-ndk --locked
+
+      - name: Validate Gradle wrapper
+        run: |
+          chmod +x ./gradlew
+          ./gradlew --version
+
+      - name: Build pinned Concord core and matching JNI bridge
+        env:
+          CARGO_BUILD_JOBS: 2
+          ANDROID_API: 24
+        run: ./scripts/build-concord-android.sh
+
+      - name: Verify native libraries before APK assembly
+        shell: bash
+        run: |
+          for abi in armeabi-v7a arm64-v8a; do
+            test -s "app/src/main/jniLibs/${abi}/libconcord.so"
+            test -s "app/src/main/jniLibs/${abi}/libcore_jni.so"
+          done
+
+      - name: Build debug APK
+        run: ./gradlew --no-daemon --stacktrace :app:assembleDebug
+
+      - name: Run unit tests
+        run: ./gradlew --no-daemon --stacktrace :app:testDebugUnitTest
+
+      - name: Verify APK exists
+        run: |
+          test -s app/build/outputs/apk/debug/app-debug.apk
+          ls -lh app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Upload native-enabled debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: NETRA-V-debug-native-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload native provenance
+        uses: actions/upload-artifact@v4
+        with:
+          name: NETRA-V-native-provenance
+          path: |
+            native/UPSTREAM.md
+            app/src/main/assets/licenses/**
+            app/src/main/jniLibs/**/*.so
+          if-no-files-found: error
+          retention-days: 30
