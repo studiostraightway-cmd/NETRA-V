@@ -1,8 +1,10 @@
 package com.example.network
 
+import com.example.configuration.ConfigValidator
 import com.example.storage.ServerEntity
 import com.example.storage.ServerHealthDao
 import com.example.storage.ServerHealthEntity
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -67,8 +69,20 @@ class HealthChecker(
         }
 
         val results = mutableListOf<ProbeSample>()
+        val boundedTimeoutMs = timeoutMs.coerceIn(250, 10_000)
         repeat(samples.coerceIn(1, 5)) {
-            results.add(tcpProber(server.host, server.port, timeoutMs))
+            val sample = try {
+                tcpProber(server.host, server.port, boundedTimeoutMs)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                ProbeSample(
+                    success = false,
+                    rttMs = null,
+                    error = "${error.javaClass.simpleName}: ${error.message ?: "probe failed"}"
+                )
+            }
+            results.add(sample)
         }
 
         val successes = results.filter { it.success && it.rttMs != null }
@@ -162,10 +176,21 @@ class HealthChecker(
             val dnsStart = System.nanoTime()
             val resolved: InetAddress = try {
                 InetAddress.getByName(host)
-            } catch (t: Throwable) {
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (t: Exception) {
                 return@withContext ProbeSample(false, null, null, "DNS/UnknownHost: ${t.message ?: host}")
             }
             val dnsMs = ((System.nanoTime() - dnsStart) / 1_000_000L).toInt().coerceAtLeast(1)
+
+            if (ConfigValidator.isBlockedEndpointAddress(resolved)) {
+                return@withContext ProbeSample(
+                    success = false,
+                    rttMs = null,
+                    dnsMs = dnsMs,
+                    error = "Blocked non-public endpoint IP"
+                )
+            }
 
             val socket = Socket()
             return@withContext try {
@@ -173,7 +198,9 @@ class HealthChecker(
                 socket.connect(InetSocketAddress(resolved, port), timeoutMs)
                 val rttMs = ((System.nanoTime() - start) / 1_000_000L).toInt().coerceAtLeast(1)
                 ProbeSample(success = true, rttMs = rttMs, dnsMs = dnsMs)
-            } catch (t: Throwable) {
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (t: Exception) {
                 ProbeSample(success = false, rttMs = null, dnsMs = dnsMs, error = "${t.javaClass.simpleName}: ${t.message ?: "timeout"}")
             } finally {
                 runCatching { socket.close() }
