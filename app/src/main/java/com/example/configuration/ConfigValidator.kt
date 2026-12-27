@@ -100,7 +100,7 @@ object ConfigValidator {
         if (ipMatch != null) {
             return ipMatch.groupValues.drop(1).all { part ->
                 val octet = part.toIntOrNull()
-                octet in 0..255 && part == octet.toString()
+                octet != null && octet in 0..255 && part == octet.toString()
             }
         }
         // Reject non-canonical numeric host forms such as 127.1 or 2130706433.
