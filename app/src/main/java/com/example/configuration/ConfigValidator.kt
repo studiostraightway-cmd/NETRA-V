@@ -98,8 +98,14 @@ object ConfigValidator {
         }
         val ipMatch = ipv4Pattern.matchEntire(host)
         if (ipMatch != null) {
-            return ipMatch.groupValues.drop(1).all { it.toIntOrNull() in 0..255 }
+            return ipMatch.groupValues.drop(1).all { part ->
+                val octet = part.toIntOrNull()
+                octet in 0..255 && part == octet.toString()
+            }
         }
+        // Reject non-canonical numeric host forms such as 127.1 or 2130706433.
+        val labels = host.split('.')
+        if (labels.all { label -> label.isNotEmpty() && label.all(Char::isDigit) }) return false
         return hostnamePattern.matches(host)
     }
 
@@ -119,6 +125,20 @@ object ConfigValidator {
         val isIpv6Literal = h.contains(':')
         if (!isIpv4Literal && !isIpv6Literal) return false
 
+        if (isIpv4Literal) {
+            val octets = h.split('.').map { it.toIntOrNull() ?: return true }
+            val a = octets[0]
+            val b = octets[1]
+            val c = octets[2]
+            if (a == 0 || a == 100 && b in 64..127 ||
+                a == 192 && ((b == 0 && (c == 0 || c == 2)) || b == 168) ||
+                a == 198 && (b == 18 || b == 19 || b == 51 && c == 100) ||
+                a == 203 && b == 0 && c == 113 ||
+                a >= 224
+            ) return true
+            return false
+        }
+
         val address = runCatching { InetAddress.getByName(h) }.getOrNull() ?: return true
         if (address.isAnyLocalAddress || address.isLoopbackAddress ||
             address.isLinkLocalAddress || address.isSiteLocalAddress ||
@@ -126,18 +146,6 @@ object ConfigValidator {
         ) return true
 
         val bytes = address.address
-        if (address is Inet4Address && bytes.size == 4) {
-            val a = bytes[0].toInt() and 0xFF
-            val b = bytes[1].toInt() and 0xFF
-            val c = bytes[2].toInt() and 0xFF
-            if (a == 0 || a == 100 && b in 64..127 ||
-                a == 192 && ((b == 0 && (c == 0 || c == 2)) || b == 168) ||
-                a == 198 && (b == 18 || b == 19 || b == 51 && c == 100) ||
-                a == 203 && b == 0 && c == 113 ||
-                a >= 224
-            ) return true
-        }
-
         if (address is Inet6Address && bytes.size == 16) {
             val first = bytes[0].toInt() and 0xFF
             val second = bytes[1].toInt() and 0xFF
