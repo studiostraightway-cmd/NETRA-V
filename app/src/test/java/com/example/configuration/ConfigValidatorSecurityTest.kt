@@ -3,6 +3,7 @@ package com.example.configuration
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.net.InetAddress
 
 class ConfigValidatorSecurityTest {
 
@@ -67,6 +68,28 @@ class ConfigValidatorSecurityTest {
     fun rejectsNonCanonicalNumericHostForms() {
         listOf("127.1", "2130706433", "0177.0.0.1").forEach { host ->
             assertFalse("$host must be rejected", ConfigValidator.validate(node(host)).isValid)
+        }
+    }
+
+    @Test
+    fun sharedDnsEndpointPolicyRejectsMappedAndNat64PrivateTargets() {
+        val blocked = listOf("127.0.0.1", "10.0.0.1", "::ffff:127.0.0.1", "64:ff9b::a9fe:a9fe")
+        blocked.forEach { ip ->
+            assertTrue(
+                "$ip must be blocked by the shared endpoint policy",
+                ConfigValidator.isBlockedEndpointAddress(InetAddress.getByName(ip))
+            )
+        }
+    }
+
+    @Test
+    fun sharedDnsEndpointPolicyAllowsPublicAddresses() {
+        val public = listOf("1.1.1.1", "2606:4700:4700::1111")
+        public.forEach { ip ->
+            assertFalse(
+                "$ip should remain eligible for a real health probe",
+                ConfigValidator.isBlockedEndpointAddress(InetAddress.getByName(ip))
+            )
         }
     }
 
