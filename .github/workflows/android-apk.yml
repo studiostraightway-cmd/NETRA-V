@@ -2,9 +2,9 @@ name: NETRA-V Android APK Build
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, build/netra-concord-apk]
   push:
-    branches: [main]
+    branches: [main, "feature/**"]
   workflow_dispatch:
 
 permissions:
@@ -81,7 +81,6 @@ jobs:
           test -s app/build/outputs/apk/debug/app-debug.apk
           ls -lh app/build/outputs/apk/debug/app-debug.apk
 
-      # Publish the built APK before tests so a failing legacy test never hides the installer.
       - name: Upload native-enabled debug APK
         uses: actions/upload-artifact@v4
         with:
