@@ -68,6 +68,19 @@ class HealthChecker(
             )
         }
 
+        if (SmartSelector.isUdpNative(server)) {
+            return@withContext HealthMeasurement(
+                status = "UNKNOWN",
+                latencyMs = null,
+                jitterMs = null,
+                packetLossPct = null,
+                dnsMs = null,
+                stabilityScore = server.stabilityScore,
+                successRate = server.successRate,
+                errorReason = "TCP preflight is not applicable to UDP-native protocol; the Concord handshake must verify it."
+            )
+        }
+
         val results = mutableListOf<ProbeSample>()
         val boundedTimeoutMs = timeoutMs.coerceIn(250, 10_000)
         repeat(samples.coerceIn(1, 5)) {
