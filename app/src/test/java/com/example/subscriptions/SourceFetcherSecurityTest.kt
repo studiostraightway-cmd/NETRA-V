@@ -1,0 +1,61 @@
+package com.example.subscriptions
+
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.net.InetAddress
+
+class SourceFetcherSecurityTest {
+
+    private val fetcher = SourceFetcher()
+
+    @Test
+    fun acceptsOnlyCleanHttpsSubscriptionUrls() {
+        assertNull(fetcher.validateUrl("https://raw.githubusercontent.com/example/nodes/main/config.yaml"))
+        assertNotNull(fetcher.validateUrl("http://example.com/nodes.yaml"))
+        assertNotNull(fetcher.validateUrl("https://user:password@example.com/nodes.yaml"))
+        assertNotNull(fetcher.validateUrl("https://example.com/nodes.yaml#fragment"))
+        assertNotNull(fetcher.validateUrl("https://localhost/nodes.yaml"))
+        assertNotNull(fetcher.validateUrl("https://printer.local/nodes.yaml"))
+        assertNotNull(fetcher.validateUrl("https://router.internal/nodes.yaml"))
+    }
+
+    @Test
+    fun blocksPrivateLoopbackLinkLocalAndMetadataAddresses() {
+        val blocked = listOf(
+            "0.0.0.0",
+            "10.0.0.1",
+            "100.64.0.1",
+            "127.0.0.1",
+            "169.254.169.254",
+            "172.16.0.1",
+            "192.168.1.1",
+            "224.0.0.1",
+            "240.0.0.1",
+            "::",
+            "::1",
+            "fc00::1",
+            "fe80::1",
+            "2001:db8::1"
+        )
+        blocked.forEach { address ->
+            assertTrue("$address must be blocked", fetcher.isBlockedAddress(InetAddress.getByName(address)))
+        }
+    }
+
+    @Test
+    fun permitsRepresentativePublicResolverAddresses() {
+        val publicAddresses = listOf("1.1.1.1", "8.8.8.8", "2606:4700:4700::1111")
+        publicAddresses.forEach { address ->
+            assertFalse("$address should be allowed", fetcher.isBlockedAddress(InetAddress.getByName(address)))
+        }
+    }
+
+    @Test
+    fun rejectsOverlongUrl() {
+        val url = "https://example.com/" + "a".repeat(2100)
+        assertTrue(fetcher.validateUrl(url)?.contains("too long", ignoreCase = true) == true)
+    }
+}
