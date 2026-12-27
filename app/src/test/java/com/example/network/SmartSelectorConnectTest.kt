@@ -90,6 +90,25 @@ class SmartSelectorConnectTest {
     }
 
     @Test
+    fun udpFallbackOnlySelectsUnverifiedUdpNodesAfterTcpCandidatesFail() {
+        val udp = server(1, health = "UNKNOWN", testedAt = 100_000L).copy(protocol = "HYSTERIA2")
+        val wireguard = server(2, health = "UNKNOWN", testedAt = 100_000L).copy(protocol = "WIREGUARD")
+        val tcpUnknown = server(3, health = "UNKNOWN", testedAt = 100_000L)
+        val invalidUdp = udp.copy(id = 4, isValid = false)
+        val coolingUdp = udp.copy(id = 5, cooldownUntil = 200_000L)
+
+        val picked = SmartSelector.selectUnverifiedUdpFallback(
+            servers = listOf(tcpUnknown, invalidUdp, coolingUdp, wireguard, udp),
+            currentServerId = 2L,
+            nowMs = 100_000L
+        )
+
+        assertEquals(2L, picked?.id)
+        assertTrue(SmartSelector.isUdpNative(udp))
+        assertFalse(SmartSelector.isUdpNative(tcpUnknown))
+    }
+
+    @Test
     fun probeCandidatesStillAllowUnknownNodesToBeTested() {
         val unknown = server(1, health = "UNKNOWN", testedAt = 0L)
         val candidates = SmartSelector.probeCandidates(
