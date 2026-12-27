@@ -4,6 +4,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import kotlinx.coroutines.runBlocking
 import org.junit.Test
 import java.net.InetAddress
 
@@ -63,4 +64,38 @@ class SourceFetcherSecurityTest {
         val url = "https://example.com/" + "a".repeat(2100)
         assertTrue(fetcher.validateUrl(url)?.contains("too long", ignoreCase = true) == true)
     }
+    @Test
+    fun rejectsPrivateDnsAnswerBeforeOpeningConnection() = runBlocking {
+        val privateAddress = InetAddress.getByName("127.0.0.1")
+        val guardedFetcher = SourceFetcher(
+            dnsResolver = { arrayOf(privateAddress) }
+        )
+
+        val result = guardedFetcher.fetch("https://public.example/config.yaml")
+        assertTrue(result is SourceFetcher.FetchResult.Failure)
+        assertTrue((result as SourceFetcher.FetchResult.Failure).isSecurityRejection)
+    }
+
+    @Test
+    fun rejectsMixedPublicAndPrivateDnsAnswers() = runBlocking {
+        val guardedFetcher = SourceFetcher(
+            dnsResolver = {
+                arrayOf(
+                    InetAddress.getByName("1.1.1.1"),
+                    InetAddress.getByName("10.0.0.8")
+                )
+            }
+        )
+
+        val result = guardedFetcher.fetch("https://public.example/config.yaml")
+        assertTrue(result is SourceFetcher.FetchResult.Failure)
+        assertTrue((result as SourceFetcher.FetchResult.Failure).isSecurityRejection)
+    }
+
+    @Test
+    fun rejectsInvalidFetcherLimits() {
+        assertTrue(runCatching { SourceFetcher(maxBytes = 0) }.isFailure)
+        assertTrue(runCatching { SourceFetcher(timeoutSeconds = 61) }.isFailure)
+    }
+
 }
