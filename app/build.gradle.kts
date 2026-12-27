@@ -14,6 +14,9 @@ val configuredAuthBaseUrl = providers.gradleProperty("NETRA_AUTH_BASE_URL")
   .orElse(providers.environmentVariable("NETRA_AUTH_BASE_URL"))
   .getOrElse("")
 val escapedAuthBaseUrl = configuredAuthBaseUrl.replace("\\", "\\\\").replace("\"", "\\\"")
+val enableNetraAbiSplits = providers.gradleProperty("NETRA_SPLIT_ABI")
+  .map(String::toBoolean)
+  .getOrElse(false)
 
 android {
   namespace = "com.example"
@@ -28,6 +31,17 @@ android {
     versionName = "1.4"
     buildConfigField("String", "AUTH_BASE_URL", "\"$escapedAuthBaseUrl\"")
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+  }
+
+  // ABI splits are opt-in so the existing universal debug build remains unchanged.
+  // The optimized CI build enables them to produce one APK per ABI plus a universal APK.
+  splits {
+    abi {
+      isEnable = enableNetraAbiSplits
+      reset()
+      include("arm64-v8a", "armeabi-v7a")
+      isUniversalApk = true
+    }
   }
 
   signingConfigs {
@@ -60,6 +74,17 @@ android {
         signingConfig = signingConfigs.getByName("debugConfig")
       }
       // Otherwise AGP creates and uses the conventional debug keystore on the runner.
+    }
+    create("optimized") {
+      initWith(getByName("release"))
+      // A locally/CI-installable optimized build without requiring a paid or private signing service.
+      // For Play distribution, replace this with the owner's persistent release keystore.
+      signingConfig = signingConfigs.getByName("debug")
+      isDebuggable = false
+      isJniDebuggable = false
+      isMinifyEnabled = true
+      isShrinkResources = true
+      isCrunchPngs = true
     }
   }
 
