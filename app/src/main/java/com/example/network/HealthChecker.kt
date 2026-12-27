@@ -101,9 +101,10 @@ class HealthChecker(
         val lastError = results.firstOrNull { !it.success }?.error
         val isDnsFailureOnly = lastError?.contains("UnknownHost", ignoreCase = true) == true ||
             lastError?.contains("DNS", ignoreCase = true) == true
+        val isEndpointPolicyRejection = lastError?.contains("Blocked non-public endpoint", ignoreCase = true) == true
 
         val status = when {
-            successes.isEmpty() && isDnsFailureOnly -> "UNKNOWN"
+            successes.isEmpty() && (isDnsFailureOnly || isEndpointPolicyRejection) -> "UNKNOWN"
             successes.isEmpty() -> "UNREACHABLE"
             lossPct >= 40f || (avgRtt != null && avgRtt > 650) || (jitter != null && jitter > 180) -> "DEGRADED"
             else -> "HEALTHY"
