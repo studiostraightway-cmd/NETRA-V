@@ -17,6 +17,9 @@ class ConfigRepository(
     private val db: YaldaDatabase,
     private val secureStorage: SecureStorage
 ) {
+    companion object {
+        const val MAX_CONFIG_BYTES = 5 * 1024 * 1024
+    }
     val sources: Flow<List<SourceEntity>> = db.sourceDao().observeAll()
     val servers: Flow<List<ServerEntity>> = db.serverDao().observeAll()
 
@@ -109,6 +112,11 @@ class ConfigRepository(
             .toSet()
         val previousConfig = db.configurationDao().getLatest(sourceId)
 
+        val inputBytes = rawContent.toByteArray(Charsets.UTF_8).size
+        require(inputBytes in 1..MAX_CONFIG_BYTES) {
+            "Configuration is empty or exceeds the " + (MAX_CONFIG_BYTES / 1024 / 1024) + " MiB safety limit."
+        }
+
         val report = ConfigParser.parse(
             raw = rawContent,
             existingFingerprints = existingOtherFingerprints,
@@ -117,6 +125,28 @@ class ConfigRepository(
         )
 
         val now = System.currentTimeMillis()
+        val acceptance = SourceUpdatePolicy.evaluate(report, source.validCount)
+        if (!acceptance.accepted) {
+            val reason = LogRedactor.redact(
+                acceptance.reason ?: "Configuration update rejected."
+            ).take(240)
+            db.sourceDao().update(
+                source.copy(
+                    lastUpdatedAt = now,
+                    lastStatus = "WARNING",
+                    lastError = reason,
+                    detectedFormat = report.detectedFormat.name,
+                    extractedCount = report.extractedNodes.size,
+                    duplicateCount = report.duplicateCount,
+                    invalidCount = report.invalidEntries.size,
+                    incompleteCount = report.incompleteCount,
+                    lastContentHash = report.contentHash,
+                    anomalyWarning = reason
+                    // validCount remains the count from the last accepted revision.
+                )
+            )
+            return report.copy(anomalyWarning = reason)
+        }
         val byteSize = rawContent.toByteArray(Charsets.UTF_8).size
         val nextVersion = (db.configurationDao().getMaxVersion(sourceId) ?: 0) + 1
         val encryptedPayload = secureStorage.encrypt(rawContent)
