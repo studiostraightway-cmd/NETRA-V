@@ -148,9 +148,17 @@ class ConnectionManager(
                 }
             )
             val scored = SmartSelector.scoreServer(updated, weights)
+            val rationale = when {
+                SmartSelector.isUdpNative(updated) &&
+                    measurement.errorReason?.contains(SmartSelector.UDP_DNS_VALIDATED_MARKER) == true ->
+                    "${SmartSelector.UDP_DNS_VALIDATED_MARKER}; waiting for actual Concord handshake."
+                SmartSelector.isUdpNative(updated) ->
+                    measurement.errorReason ?: "UDP endpoint not verified; excluded from automatic fallback."
+                else -> scored.rationale
+            }
             updated.copy(
                 compositeScore = scored.score,
-                selectionRationale = scored.rationale
+                selectionRationale = rationale
             ).also { configRepository.updateServerHealth(it) }
         }
 
