@@ -71,15 +71,26 @@ jobs:
           for abi in armeabi-v7a arm64-v8a; do
             test -s "app/src/main/jniLibs/${abi}/libconcord.so"
             test -s "app/src/main/jniLibs/${abi}/libcore_jni.so"
+            test -s "app/src/main/jniLibs/${abi}/libc++_shared.so"
           done
+          readelf -d app/src/main/jniLibs/arm64-v8a/libconcord.so | grep -F "Shared library: [libc++_shared.so]"
+          readelf -d app/src/main/jniLibs/armeabi-v7a/libconcord.so | grep -F "Shared library: [libc++_shared.so]"
+          readelf -d app/src/main/jniLibs/arm64-v8a/libcore_jni.so | grep -F "Shared library: [libconcord.so]"
+          readelf -d app/src/main/jniLibs/armeabi-v7a/libcore_jni.so | grep -F "Shared library: [libconcord.so]"
 
       - name: Build universal debug APK
         run: ./gradlew --no-daemon --stacktrace :app:assembleDebug
 
       - name: Verify debug APK exists
         run: |
-          test -s app/build/outputs/apk/debug/app-debug.apk
-          ls -lh app/build/outputs/apk/debug/app-debug.apk
+          APK="app/build/outputs/apk/debug/app-debug.apk"
+          test -s "$APK"
+          for abi in armeabi-v7a arm64-v8a; do
+            unzip -l "$APK" | grep -Fq "lib/$abi/libconcord.so"
+            unzip -l "$APK" | grep -Fq "lib/$abi/libcore_jni.so"
+            unzip -l "$APK" | grep -Fq "lib/$abi/libc++_shared.so"
+          done
+          ls -lh "$APK"
 
       - name: Upload native-enabled debug APK
         uses: actions/upload-artifact@v4
@@ -110,6 +121,21 @@ jobs:
           for apk in "${apks[@]}"; do
             test -s "$apk"
             "${ANDROID_HOME}/build-tools/36.0.0/apksigner" verify --verbose "$apk"
+            if [[ "$apk" == *universal* ]]; then
+              expected_abis=(arm64-v8a armeabi-v7a)
+            elif [[ "$apk" == *arm64-v8a* ]]; then
+              expected_abis=(arm64-v8a)
+            elif [[ "$apk" == *armeabi-v7a* ]]; then
+              expected_abis=(armeabi-v7a)
+            else
+              echo "Cannot infer ABI for optimized APK: $apk" >&2
+              exit 1
+            fi
+            for abi in "${expected_abis[@]}"; do
+              unzip -l "$apk" | grep -Fq "lib/$abi/libconcord.so"
+              unzip -l "$apk" | grep -Fq "lib/$abi/libcore_jni.so"
+              unzip -l "$apk" | grep -Fq "lib/$abi/libc++_shared.so"
+            done
             ls -lh "$apk"
           done
 
