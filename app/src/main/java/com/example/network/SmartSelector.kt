@@ -133,6 +133,58 @@ object SmartSelector {
         return top
     }
 
+    /**
+     * Uses only measurements within the configured freshness window.
+     * Future-dated measurements are discarded to avoid clock-skew granting false freshness.
+     */
+    fun selectFreshBest(
+        servers: List<ServerEntity>,
+        weights: Weights,
+        freshnessWindowMs: Long,
+        currentServerId: Long? = null,
+        minImprovementMargin: Float = 8f,
+        nowMs: Long = System.currentTimeMillis()
+    ): ScoredServer? {
+        val window = freshnessWindowMs.coerceAtLeast(0L)
+        val fresh = servers.filter { server ->
+            val age = nowMs - server.lastTestedAt
+            server.lastTestedAt > 0L && age in 0L..window
+        }
+        return selectBest(
+            servers = fresh,
+            weights = weights,
+            currentServerId = currentServerId,
+            minImprovementMargin = minImprovementMargin,
+            nowMs = nowMs
+        )
+    }
+
+    /**
+     * Returns a bounded, deterministic group for first-pass live probing.
+     * Explicitly selected and last-successful nodes are tried first; invalid or cooling-down
+     * nodes are never probed during automatic connection.
+     */
+    fun probeCandidates(
+        servers: List<ServerEntity>,
+        currentServerId: Long? = null,
+        limit: Int = 8,
+        nowMs: Long = System.currentTimeMillis()
+    ): List<ServerEntity> {
+        val boundedLimit = limit.coerceIn(1, 16)
+        return servers.asSequence()
+            .filter { it.isValid && it.cooldownUntil <= nowMs }
+            .sortedWith(
+                compareByDescending<ServerEntity> { it.id == currentServerId }
+                    .thenByDescending { it.isLastSuccessful }
+                    .thenByDescending { it.healthStatus == "HEALTHY" }
+                    .thenByDescending { it.stabilityScore }
+                    .thenByDescending { it.lastTestedAt }
+                    .thenBy { it.id }
+            )
+            .take(boundedLimit)
+            .toList()
+    }
+
     fun cooldownForFailures(consecutiveFailures: Int, nowMs: Long = System.currentTimeMillis()): Long {
         val seconds = when (consecutiveFailures) {
             0 -> 0L
