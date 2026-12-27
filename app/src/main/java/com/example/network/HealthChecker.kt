@@ -174,8 +174,8 @@ class HealthChecker(
     companion object {
         suspend fun realTcpProbe(host: String, port: Int, timeoutMs: Int): ProbeSample = withContext(Dispatchers.IO) {
             val dnsStart = System.nanoTime()
-            val resolved: InetAddress = try {
-                InetAddress.getByName(host)
+            val resolvedAddresses: Array<InetAddress> = try {
+                InetAddress.getAllByName(host)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (t: Exception) {
@@ -183,15 +183,20 @@ class HealthChecker(
             }
             val dnsMs = ((System.nanoTime() - dnsStart) / 1_000_000L).toInt().coerceAtLeast(1)
 
-            if (ConfigValidator.isBlockedEndpointAddress(resolved)) {
+            if (resolvedAddresses.isEmpty()) {
+                return@withContext ProbeSample(false, null, dnsMs, "DNS returned no endpoint addresses")
+            }
+            if (resolvedAddresses.any(ConfigValidator::isBlockedEndpointAddress)) {
                 return@withContext ProbeSample(
                     success = false,
                     rttMs = null,
                     dnsMs = dnsMs,
-                    error = "Blocked non-public endpoint IP"
+                    error = "Blocked non-public endpoint IP in DNS response"
                 )
             }
 
+            // Connect to the exact address just checked; do not resolve the hostname again.
+            val resolved = resolvedAddresses.first()
             val socket = Socket()
             return@withContext try {
                 val start = System.nanoTime()
