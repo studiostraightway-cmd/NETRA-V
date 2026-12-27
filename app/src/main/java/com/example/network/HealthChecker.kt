@@ -28,6 +28,7 @@ import kotlin.math.abs
  */
 class HealthChecker(
     private val healthDao: ServerHealthDao,
+    private val dnsResolver: (String) -> Array<InetAddress> = { InetAddress.getAllByName(it) },
     private val tcpProber: suspend (host: String, port: Int, timeoutMs: Int) -> ProbeSample = { host, port, timeout ->
         realTcpProbe(host, port, timeout)
     }
@@ -69,15 +70,45 @@ class HealthChecker(
         }
 
         if (SmartSelector.isUdpNative(server)) {
+            val dnsStart = System.nanoTime()
+            val addresses = try {
+                dnsResolver(server.host).distinct()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                return@withContext HealthMeasurement(
+                    status = "UNKNOWN",
+                    latencyMs = null,
+                    jitterMs = null,
+                    packetLossPct = null,
+                    dnsMs = null,
+                    stabilityScore = server.stabilityScore,
+                    successRate = server.successRate,
+                    errorReason = "UDP endpoint DNS validation failed: ${error.message ?: "resolution error"}"
+                )
+            }
+            val dnsMs = ((System.nanoTime() - dnsStart) / 1_000_000L).toInt().coerceAtLeast(1)
+            if (addresses.isEmpty() || addresses.any(ConfigValidator::isBlockedEndpointAddress)) {
+                return@withContext HealthMeasurement(
+                    status = "UNKNOWN",
+                    latencyMs = null,
+                    jitterMs = null,
+                    packetLossPct = null,
+                    dnsMs = dnsMs,
+                    stabilityScore = server.stabilityScore,
+                    successRate = server.successRate,
+                    errorReason = "Blocked or empty UDP endpoint DNS answer; no connection attempt is allowed."
+                )
+            }
             return@withContext HealthMeasurement(
                 status = "UNKNOWN",
                 latencyMs = null,
                 jitterMs = null,
                 packetLossPct = null,
-                dnsMs = null,
+                dnsMs = dnsMs,
                 stabilityScore = server.stabilityScore,
                 successRate = server.successRate,
-                errorReason = "TCP preflight is not applicable to UDP-native protocol; the Concord handshake must verify it."
+                errorReason = "${SmartSelector.UDP_DNS_VALIDATED_MARKER}; TCP preflight is not applicable. Concord handshake must verify the endpoint."
             )
         }
 
