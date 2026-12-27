@@ -167,7 +167,7 @@ fun SourcesScreen(
 
     Box(modifier = modifier.fillMaxSize()) {
         LazyColumn(
-            modifier = Modifier.fillMaxSize().widthIn(max = 760.dp),
+            modifier = Modifier.fillMaxSize().widthIn(max = 760.dp).align(Alignment.TopCenter),
             contentPadding = PaddingValues(horizontal = 18.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
@@ -723,10 +723,6 @@ private fun SourceCard(
 ) {
     val fmt = remember { SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()) }
     val updatedText = if (source.lastUpdatedAt > 0L) fmt.format(Date(source.lastUpdatedAt)) else strings.neverUpdated
-    val hasWarning = !source.lastError.isNullOrBlank() ||
-        !source.anomalyWarning.isNullOrBlank() ||
-        source.lastStatus.uppercase() in setOf("WARNING", "ERROR")
-
     Surface(
         shape = RoundedCornerShape(20.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -753,11 +749,17 @@ private fun SourceCard(
                         overflow = TextOverflow.Ellipsis
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        AssistChip(
-                            onClick = {},
-                            enabled = false,
-                            label = { Text(source.sourceType) }
-                        )
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer
+                        ) {
+                            Text(
+                                text = source.sourceType,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
                         Text(
                             text = source.detectedFormat,
                             style = MaterialTheme.typography.labelSmall,
