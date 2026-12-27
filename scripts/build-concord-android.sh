@@ -64,8 +64,19 @@ for entry in "armeabi-v7a:armv7-linux-androideabi" "arm64-v8a:aarch64-linux-andr
   }
   # The linker uses this file through CONCORD_LIB_DIR, but cargo-ndk only copies
   # the JNI crate output. Explicitly package the matching core beside libcore_jni.so.
+  #
+  # Concord's libconcord.so is linked against the NDK's shared C++ runtime.
+  # Android does not provide libc++_shared.so as a system library: it must be
+  # packaged for every ABI that uses it, otherwise loading libcore_jni.so fails.
+  CXX_RUNTIME_SOURCE="$(find "$NDK/toolchains/llvm/prebuilt" -type f \
+    -path "*/sysroot/usr/lib/$triple/libc++_shared.so" -print -quit)"
+  [[ -n "$CXX_RUNTIME_SOURCE" && -s "$CXX_RUNTIME_SOURCE" ]] || {
+    echo "Missing NDK libc++_shared.so for $abi ($triple)" >&2; exit 5;
+  }
+
   mkdir -p "$ROOT/app/src/main/jniLibs/$abi"
   install -m 0644 "$ROOT/native-libs/$abi/libconcord.so" "$ROOT/app/src/main/jniLibs/$abi/libconcord.so"
+  install -m 0644 "$CXX_RUNTIME_SOURCE" "$ROOT/app/src/main/jniLibs/$abi/libc++_shared.so"
   echo "==> Build JNI bridge for $abi"
   (
     cd "$BUILD_ROOT/native-jni"
@@ -75,9 +86,9 @@ for entry in "armeabi-v7a:armv7-linux-androideabi" "arm64-v8a:aarch64-linux-andr
 done
 
 for abi in armeabi-v7a arm64-v8a; do
-  for lib in libconcord.so libcore_jni.so; do
+  for lib in libconcord.so libcore_jni.so libc++_shared.so; do
     [[ -s "$ROOT/app/src/main/jniLibs/$abi/$lib" ]] || {
-      echo "Missing $abi/$lib" >&2; exit 5;
+      echo "Missing $abi/$lib" >&2; exit 6;
     }
   done
 done
