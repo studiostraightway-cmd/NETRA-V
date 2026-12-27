@@ -1,229 +1,366 @@
 package com.example.core
 
+import android.os.Build
+import android.os.ParcelFileDescriptor
 import com.example.security.LogRedactor
+import com.yalda.vpn.Mobile
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.IOException
 import java.util.ArrayDeque
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
- * ConcordAdapter implements CoreInterface over the Rust Concord JNI bridge.
- * Reports real native availability and never simulates fake tunnel traffic.
+ * Production adapter for the upstream Concord Android C ABI and matching JNI layer.
+ * The tunnel is only reported as RUNNING after config.apply, engine.start and tun.start succeed.
  */
-class ConcordAdapter(
-    private val workDir: File
-) : CoreInterface {
-
-    override val coreId: String = "concord"
-    override val displayName: String = "Concord (Rust Core)"
-    override val capabilities: CoreCapabilities = CoreCapabilities(
-        supportsTunFd = true,
-        supportsRuleRouting = true,
-        supportsSplitTunnel = true,
-        supportsIpv6Policy = true,
-        supportsLiveTrafficStats = true,
-        supportsHotReload = false
-    )
+class ConcordAdapter(private val workDir: File) : CoreInterface {
+    override val coreId = "concord"
+    override val displayName = "Concord (Rust Core)"
+    override val capabilities = CoreCapabilities(true, true, true, true, true, false)
 
     private val logs = ArrayDeque<String>(200)
-    @Volatile private var currentState: CoreState = CoreState.UNINITIALIZED
+    private val lifecycleLock = Any()
+
+    @Volatile private var currentState = CoreState.UNINITIALIZED
     @Volatile private var activeNodeName: String? = null
     @Volatile private var lastError: String? = null
-    @Volatile private var coreVersion: String = "concord-jni-v2"
-    @Volatile private var startedAtMs: Long = 0L
+    @Volatile private var coreVersion = "Concord"
+    @Volatile private var startedAtMs = 0L
+    @Volatile private var session: ConcordSession? = null
+    @Volatile private var engineStarted = false
+    @Volatile private var tunStarted = false
+    @Volatile private var trafficSubscription = -1L
+    @Volatile private var trafficJson = "{}"
+    @Volatile private var hasTrafficSnapshot = false
 
     private fun log(level: String, message: String) {
-        val sanitized = LogRedactor.redact(message)
+        val safe = LogRedactor.redact(message)
         synchronized(logs) {
             if (logs.size >= 200) logs.removeFirst()
-            logs.addLast("[$level] $sanitized")
+            logs.addLast("[$level] $safe")
         }
     }
 
-    override suspend fun initialize(): CoreStatus {
-        currentState = CoreState.INITIALIZING
-        if (!workDir.exists()) workDir.mkdirs()
+    override suspend fun initialize(): CoreStatus = withContext(Dispatchers.IO) {
+        val alreadyUsable = synchronized(lifecycleLock) {
+            if (currentState in setOf(CoreState.READY, CoreState.RUNNING) && session?.isActive == true) true
+            else { currentState = CoreState.INITIALIZING; false }
+        }
+        if (alreadyUsable) return@withContext getStatus()
 
-        if (!ConcordNativeBridge.isNativeAvailable()) {
-            val err = ConcordNativeBridge.getLoadError() ?: "libconcord.so not available"
+        val previousSession = synchronized(lifecycleLock) {
+            val previous = session
+            session = null
+            previous
+        }
+        runCatching { previousSession?.close() }
+        engineStarted = false
+        tunStarted = false
+        if (!workDir.exists() && !workDir.mkdirs()) {
+            currentState = CoreState.ERROR
+            lastError = "Cannot create Concord work directory"
+            log("ERROR", lastError.orEmpty())
+            return@withContext getStatus()
+        }
+        if (!ConcordNativeBridge.ensureLoaded()) {
             currentState = CoreState.NATIVE_LIBRARY_MISSING
-            lastError = err
-            log("WARN", err)
-            return getStatus()
+            lastError = ConcordNativeBridge.getLoadError() ?: "Matching Concord Android JNI libraries are missing"
+            log("ERROR", lastError.orEmpty())
+            return@withContext getStatus()
         }
 
-        return try {
-            val rc = ConcordNativeBridge.nativeInit(workDir.absolutePath)
-            if (rc == 0) {
-                coreVersion = runCatching { ConcordNativeBridge.nativeGetVersion() }.getOrNull().orEmpty()
-                    .ifEmpty { "concord-jni" }
+        var candidateSession: ConcordSession? = null
+        try {
+            val newSession = ConcordSession()
+            candidateSession = newSession
+            val hello = newSession.start(workDir.canonicalPath, Build.VERSION.SDK_INT)
+            val server = hello.optJSONObject("server")
+            val implementation = server?.optString("implementation").orEmpty()
+            val version = server?.optString("version").orEmpty()
+            coreVersion = listOf(implementation, version).filter { it.isNotBlank() }.joinToString(" ")
+                .ifBlank { "Concord Android runtime" }
+            synchronized(lifecycleLock) {
+                session = newSession
                 currentState = CoreState.READY
                 lastError = null
-                log("INFO", "Concord initialized ($coreVersion)")
-            } else {
-                currentState = CoreState.ERROR
-                lastError = "Concord nativeInit returned code $rc"
-                log("ERROR", lastError.orEmpty())
             }
-            getStatus()
+            log("INFO", "Concord core initialized: $coreVersion")
         } catch (t: Throwable) {
+            runCatching { candidateSession?.close() }
             currentState = CoreState.ERROR
             lastError = LogRedactor.redact(t.message ?: t.javaClass.simpleName)
-            log("ERROR", "Concord init exception: $lastError")
-            getStatus()
+            log("ERROR", "Concord initialization failed: $lastError")
         }
+        getStatus()
     }
 
-    override suspend fun start(request: CoreStartRequest): CoreStatus {
-        if (!ConcordNativeBridge.isNativeAvailable()) {
+    override suspend fun start(request: CoreStartRequest): CoreStatus = withContext(Dispatchers.IO) {
+        if (!ConcordNativeBridge.ensureLoaded()) {
             currentState = CoreState.NATIVE_LIBRARY_MISSING
-            lastError = ConcordNativeBridge.getLoadError()
-                ?: "Cannot start tunnel: libconcord.so is not bundled in this build."
-            log("ERROR", lastError.orEmpty())
-            return getStatus()
+            lastError = ConcordNativeBridge.getLoadError() ?: "Concord JNI libraries are unavailable"
+            return@withContext getStatus()
         }
+        val core = session?.takeIf { it.isActive }
+        if (core == null) {
+            currentState = CoreState.ERROR
+            lastError = "Concord session is not initialized; initialize the core before connecting"
+            return@withContext getStatus()
+        }
+
         currentState = CoreState.STARTING
         activeNodeName = request.nodeName
-        return try {
-            val rc = ConcordNativeBridge.nativeStart(request.nodeConfigRaw, request.tunFd)
-            if (rc == 0) {
-                currentState = CoreState.RUNNING
-                startedAtMs = System.currentTimeMillis()
-                lastError = null
-                log("INFO", "Tunnel started for node '${request.nodeName}' (${request.protocol})")
-            } else {
-                currentState = CoreState.ERROR
-                lastError = "Concord nativeStart failed with exit code $rc"
-                log("ERROR", lastError.orEmpty())
+        var detachedFd = -1
+        var adoptedByCore = false
+        var appliedEngine = false
+        var appliedTun = false
+        try {
+            if (!workDir.exists() && !workDir.mkdirs()) throw IOException("Cannot create Concord home directory")
+            val profileExtension = if (request.nodeConfigRaw.trimStart().startsWith("{")) "json" else "yaml"
+            val profile = File(workDir, "netra-runtime.$profileExtension").canonicalFile
+            profile.writeText(request.nodeConfigRaw, Charsets.UTF_8)
+
+            // Concord must protect its outbound sockets so they do not re-enter this VPN.
+            Mobile.setPlatformHost(YaldaVpnService.platformHostOrThrow())
+            val applyParams = JSONObject().put(
+                "source", JSONObject().put("whole", JSONObject().put("path", profile.absolutePath))
+            )
+            val applied = core.call("config.apply", applyParams, 120_000L)
+            val warnings = applied.optJSONArray("warnings")
+            if (warnings != null && warnings.length() > 0) {
+                log("WARN", "Concord accepted the profile with ${warnings.length()} warning(s)")
             }
-            getStatus()
+
+            core.call("config.patch", JSONObject().put("allowLan", false).put("logLevel", "warning"), 15_000L)
+            core.call("network.update", JSONObject().put("interfaceChanged", true), 15_000L)
+            core.call("engine.start", JSONObject(), 45_000L)
+            appliedEngine = true
+            engineStarted = true
+
+            // Never report a live tunnel for a node that Concord quarantined or refused.
+            val groupsResult = core.call("proxy.groups", JSONObject(), 15_000L)
+            val groups = groupsResult.optJSONArray("groups") ?: JSONArray()
+            val hasNetraGroup = (0 until groups.length()).any { index ->
+                groups.optJSONObject(index)?.optString("name") == "NETRA-PRIMARY"
+            }
+            if (!hasNetraGroup) {
+                throw IOException("Concord did not accept the selected node into NETRA-PRIMARY")
+            }
+            val nodes = groupsResult.optJSONArray("nodes") ?: JSONArray()
+            val nodeAvailable = (0 until nodes.length()).any { index ->
+                nodes.optJSONObject(index)?.optString("name") == request.nodeName
+            }
+            if (!nodeAvailable) {
+                throw IOException("Concord quarantined or does not support node '${request.nodeName}'")
+            }
+            core.call(
+                "proxy.select",
+                JSONObject().put("group", "NETRA-PRIMARY").put("proxy", request.nodeName),
+                15_000L
+            )
+
+            // The VPN service created a detached duplicate; transfer its ownership to Concord once.
+            detachedFd = YaldaVpnService.consumePendingNativeTunFd(request.tunFd)
+            if (detachedFd < 0) throw IOException("Android TUN descriptor was already consumed or service ended")
+            val tunHandle = try {
+                Mobile.adoptFd(detachedFd)
+            } catch (t: Throwable) {
+                closeDetachedFd(detachedFd)
+                detachedFd = -1
+                throw t
+            }
+            if (tunHandle == 0L) {
+                closeDetachedFd(detachedFd)
+                detachedFd = -1
+                throw IOException("Concord could not adopt the Android TUN descriptor")
+            }
+            adoptedByCore = true
+            detachedFd = -1 // Native Concord now owns the duplicate descriptor.
+
+            val tunDns = YaldaVpnService.serviceState.value.dnsServer
+                ?: throw IOException("Android VPN DNS endpoint is missing")
+            val addresses = JSONArray().put("10.88.0.2/30")
+            if (request.ipv6Policy.uppercase() in setOf("BLOCK", "TUNNEL")) {
+                addresses.put("fd00:88::2/126")
+            }
+            val tunParams = JSONObject()
+                .put("source", JSONObject().put("kind", "inherited").put("handle", tunHandle))
+                .put("mtu", 1500)
+                .put("address", addresses)
+                .put("dns", JSONArray().put(tunDns))
+            core.call("tun.start", tunParams, 60_000L)
+            appliedTun = true
+            tunStarted = true
+
+            startTrafficWatch(core)
+            startedAtMs = System.currentTimeMillis()
+            currentState = CoreState.RUNNING
+            lastError = null
+            log("INFO", "Concord engine and Android TUN started for '${request.nodeName}' (${request.protocol})")
         } catch (t: Throwable) {
+            val detail = LogRedactor.redact(t.message ?: t.javaClass.simpleName)
+            lastError = detail
             currentState = CoreState.ERROR
-            lastError = LogRedactor.redact(t.message ?: t.javaClass.simpleName)
-            log("ERROR", "Start exception: $lastError")
-            getStatus()
+            log("ERROR", "Concord start failed: $detail")
+            if (detachedFd >= 0) closeDetachedFd(detachedFd)
+            if (appliedTun || adoptedByCore) runCatching { core.call("tun.stop", JSONObject(), 10_000L) }
+            if (appliedEngine || engineStarted) runCatching { core.call("engine.stop", JSONObject(), 15_000L) }
+            runCatching { Mobile.setPlatformHost(null) }
+            runCatching { core.close() }
+            synchronized(lifecycleLock) { if (session === core) session = null }
+            engineStarted = false
+            tunStarted = false
+            trafficSubscription = -1L
+            hasTrafficSnapshot = false
+            trafficJson = "{}"
+        }
+        getStatus()
+    }
+
+    private fun startTrafficWatch(core: ConcordSession) {
+        trafficSubscription = -1L
+        hasTrafficSnapshot = false
+        trafficJson = "{}"
+        core.onEvent = { subscriptionId, event ->
+            if (subscriptionId == trafficSubscription) {
+                trafficJson = event.toString()
+                hasTrafficSnapshot = event.has("up") && event.has("down")
+            }
+        }
+        try {
+            val result = core.call("traffic.watch", JSONObject().put("intervalMs", 1_000).put("credit", 1), 15_000L)
+            trafficSubscription = result.optLong("sub", -1L)
+            val snapshot = result.optJSONObject("snapshot")
+            if (snapshot != null) {
+                trafficJson = snapshot.toString()
+                hasTrafficSnapshot = snapshot.has("up") && snapshot.has("down")
+            }
+            if (trafficSubscription <= 0L) log("WARN", "Concord traffic stream returned no subscription id")
+        } catch (t: Throwable) {
+            log("WARN", "Live traffic stream could not start: ${t.message}")
         }
     }
 
-    override suspend fun stop(): CoreStatus {
-        if (!ConcordNativeBridge.isNativeAvailable()) {
+    override suspend fun stop(): CoreStatus = withContext(Dispatchers.IO) {
+        val core = session
+        if (core == null) {
             activeNodeName = null
             startedAtMs = 0L
-            currentState = CoreState.NATIVE_LIBRARY_MISSING
-            return getStatus()
+            engineStarted = false
+            tunStarted = false
+            trafficSubscription = -1L
+            hasTrafficSnapshot = false
+            trafficJson = "{}"
+            currentState = if (ConcordNativeBridge.ensureLoaded()) CoreState.STOPPED else CoreState.NATIVE_LIBRARY_MISSING
+            return@withContext getStatus()
         }
         currentState = CoreState.STOPPING
-        return try {
-            ConcordNativeBridge.nativeStop()
+        try {
+            if (core.isActive && tunStarted) runCatching { core.call("tun.stop", JSONObject(), 15_000L) }
+            if (core.isActive && engineStarted) runCatching { core.call("engine.stop", JSONObject(), 20_000L) }
+            runCatching { Mobile.setPlatformHost(null) }
+            core.close()
+            synchronized(lifecycleLock) { if (session === core) session = null }
             activeNodeName = null
             startedAtMs = 0L
+            engineStarted = false
+            tunStarted = false
+            trafficSubscription = -1L
+            hasTrafficSnapshot = false
+            trafficJson = "{}"
             currentState = CoreState.STOPPED
             lastError = null
-            log("INFO", "Concord core stopped cleanly")
-            getStatus()
+            log("INFO", "Concord core stopped")
         } catch (t: Throwable) {
             currentState = CoreState.ERROR
             lastError = LogRedactor.redact(t.message ?: t.javaClass.simpleName)
-            log("ERROR", "Stop exception: $lastError")
-            getStatus()
+            log("ERROR", "Concord stop failed: $lastError")
         }
+        getStatus()
     }
 
     override suspend fun restart(request: CoreStartRequest): CoreStatus {
         stop()
+        val ready = initialize()
+        if (ready.state != CoreState.READY) return ready
         return start(request)
     }
 
     override fun getStatus(): CoreStatus {
         val message = when (currentState) {
-            CoreState.RUNNING -> "Active tunnel via ${activeNodeName ?: "selected node"}"
-            CoreState.READY -> "Concord native core ready"
-            CoreState.NATIVE_LIBRARY_MISSING -> "Native Rust core (libconcord.so) not bundled in this build — management, probing, and diagnostics remain active."
+            CoreState.RUNNING -> "Active native tunnel via ${activeNodeName ?: "selected node"}"
+            CoreState.READY -> "Concord Android core ready"
+            CoreState.NATIVE_LIBRARY_MISSING -> "Concord Android native core/JNI libraries are missing or incompatible"
             CoreState.STOPPED -> "Tunnel stopped"
-            CoreState.ERROR -> lastError ?: "Core error"
+            CoreState.ERROR -> lastError ?: "Concord runtime error"
             else -> currentState.name
         }
-        return CoreStatus(
-            coreId = coreId,
-            coreName = displayName,
-            coreVersion = coreVersion,
-            state = currentState,
-            nativeLoaded = ConcordNativeBridge.isNativeAvailable(),
-            activeNodeName = activeNodeName,
-            message = message,
-            lastError = lastError
-        )
+        return CoreStatus(coreId, displayName, coreVersion, currentState,
+            ConcordNativeBridge.isNativeAvailable(), activeNodeName, message, lastError)
     }
 
     override fun getStatistics(): CoreStatistics {
-        if (!ConcordNativeBridge.isNativeAvailable() || currentState != CoreState.RUNNING) {
-            return CoreStatistics(isRealTelemetry = false)
-        }
+        if (currentState != CoreState.RUNNING || !hasTrafficSnapshot) return CoreStatistics(isRealTelemetry = false)
         return runCatching {
-            val raw = ConcordNativeBridge.nativeGetStatsJson() ?: return CoreStatistics(isRealTelemetry = false)
-            val obj = JSONObject(raw)
+            val data = JSONObject(trafficJson)
             CoreStatistics(
-                downloadBytesPerSec = obj.optLong("downRate", 0L),
-                uploadBytesPerSec = obj.optLong("upRate", 0L),
-                totalDownloadedBytes = obj.optLong("downTotal", 0L),
-                totalUploadedBytes = obj.optLong("upTotal", 0L),
+                downloadBytesPerSec = data.optLong("down", 0L).coerceAtLeast(0L),
+                uploadBytesPerSec = data.optLong("up", 0L).coerceAtLeast(0L),
+                totalDownloadedBytes = data.optLong("totalDown", 0L).coerceAtLeast(0L),
+                totalUploadedBytes = data.optLong("totalUp", 0L).coerceAtLeast(0L),
                 uptimeSec = if (startedAtMs > 0L) (System.currentTimeMillis() - startedAtMs) / 1000L else 0L,
                 isRealTelemetry = true
             )
         }.getOrDefault(CoreStatistics(isRealTelemetry = false))
     }
 
-    override fun validateConfig(rawConfig: String, protocol: String): CoreConfigValidation {
-        if (rawConfig.isBlank()) {
-            return CoreConfigValidation(supported = false, valid = false, message = "Configuration is empty")
+    override suspend fun validateConfig(rawConfig: String, protocol: String): CoreConfigValidation = withContext(Dispatchers.IO) {
+        if (rawConfig.isBlank()) return@withContext CoreConfigValidation(true, false, "Configuration is empty")
+        if (!ConcordNativeBridge.ensureLoaded()) {
+            return@withContext CoreConfigValidation(false, false,
+                ConcordNativeBridge.getLoadError() ?: "Concord native validator is unavailable")
         }
-        if (!ConcordNativeBridge.isNativeAvailable()) {
-            return CoreConfigValidation(
-                supported = true,
-                valid = rawConfig.isNotBlank(),
-                message = "Native validator unavailable (libconcord.so missing); structural Kotlin validator passed."
-            )
-        }
-        return runCatching {
-            val err = ConcordNativeBridge.nativeValidate(rawConfig)
-            if (err.isNullOrBlank()) {
-                CoreConfigValidation(supported = true, valid = true, message = "Validated by Concord native core")
-            } else {
-                CoreConfigValidation(supported = true, valid = false, message = LogRedactor.redact(err))
-            }
-        }.getOrElse {
-            CoreConfigValidation(supported = false, valid = false, message = "Validation call failed")
+        val core = session?.takeIf { it.isActive }
+            ?: return@withContext CoreConfigValidation(false, false, "Concord session is not initialized")
+        try {
+            if (!workDir.exists() && !workDir.mkdirs()) throw IOException("Cannot create Concord home directory")
+            val extension = if (rawConfig.trimStart().startsWith("{")) "json" else "yaml"
+            val file = File(workDir, "netra-validate-${System.currentTimeMillis()}.$extension")
+            file.writeText(rawConfig, Charsets.UTF_8)
+            try {
+                val result = core.call("config.validate",
+                    JSONObject().put("profile", JSONObject().put("path", file.canonicalPath)), 45_000L)
+                val issues = result.optJSONArray("issues") ?: JSONArray()
+                if (issues.length() == 0) CoreConfigValidation(true, true, "Validated by the running Concord core")
+                else {
+                    val messages = (0 until issues.length()).mapNotNull { index ->
+                        issues.optJSONObject(index)?.optString("message")?.takeIf { it.isNotBlank() }
+                    }
+                    CoreConfigValidation(true, false, messages.joinToString("; ").ifBlank { "Concord rejected the profile" })
+                }
+            } finally { runCatching { file.delete() } }
+        } catch (t: Throwable) {
+            CoreConfigValidation(true, false, LogRedactor.redact(t.message ?: "Concord validation failed"))
         }
     }
 
-    override fun getLogs(limit: Int): List<String> {
-        val nativeLines = if (ConcordNativeBridge.isNativeAvailable()) {
-            runCatching {
-                ConcordNativeBridge.nativeGetLogs(limit)?.lines()?.map { LogRedactor.redact(it) }
-            }.getOrNull().orEmpty()
-        } else emptyList()
+    override fun getLogs(limit: Int): List<String> =
+        synchronized(logs) { logs.toList().takeLast(limit.coerceIn(1, 200)) }
 
-        val adapterLines = synchronized(logs) { logs.toList() }
-        return (nativeLines + adapterLines).takeLast(limit.coerceIn(1, 200))
-    }
-
-    override fun clearLogs() {
-        synchronized(logs) {
-            logs.clear()
-        }
-    }
+    override fun clearLogs() { synchronized(logs) { logs.clear() } }
 
     override suspend fun healthCheck(): CoreHealthResult {
-        val available = ConcordNativeBridge.isNativeAvailable()
-        return if (available && currentState in setOf(CoreState.READY, CoreState.RUNNING, CoreState.STOPPED)) {
-            CoreHealthResult(true, currentState, "Concord JNI core operational")
-        } else if (!available) {
-            CoreHealthResult(
-                false,
-                CoreState.NATIVE_LIBRARY_MISSING,
-                "libconcord.so is not bundled in this APK (no Cargo/NDK artifact in workspace)."
-            )
-        } else {
-            CoreHealthResult(false, currentState, lastError ?: "Core unhealthy")
-        }
+        val available = ConcordNativeBridge.ensureLoaded()
+        return if (!available) CoreHealthResult(false, CoreState.NATIVE_LIBRARY_MISSING,
+            ConcordNativeBridge.getLoadError() ?: "Native libraries unavailable")
+        else if (currentState in setOf(CoreState.READY, CoreState.RUNNING, CoreState.STOPPED))
+            CoreHealthResult(true, currentState, "Concord JNI session is operational")
+        else CoreHealthResult(false, currentState, lastError ?: "Concord runtime is not ready")
+    }
+
+    private fun closeDetachedFd(fd: Int) {
+        runCatching { ParcelFileDescriptor.adoptFd(fd).close() }
     }
 }

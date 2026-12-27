@@ -1,53 +1,24 @@
 package com.example.core
 
-/**
- * JNI bridge contract for the native Rust Concord core (`libconcord.so`).
- * Safely detects whether the compiled native library is bundled in the APK.
- * Never fabricates native execution or pretends a tunnel is active when `libconcord.so` is absent.
- */
+import com.yalda.vpn.Mobile
+
+/** Loads the real upstream Concord JNI library, not the former NETRA-only placeholder ABI. */
 object ConcordNativeBridge {
+    @Volatile private var loadFailureReason: String? = null
 
-    private const val LIB_NAME = "concord"
-
-    @Volatile
-    private var loadAttempted = false
-
-    @Volatile
-    private var isLoaded = false
-
-    @Volatile
-    private var loadFailureReason: String? = null
-
+    @Synchronized
     fun ensureLoaded(): Boolean {
-        if (loadAttempted) return isLoaded
-        synchronized(this) {
-            if (loadAttempted) return isLoaded
-            loadAttempted = true
-            try {
-                System.loadLibrary(LIB_NAME)
-                isLoaded = true
-                loadFailureReason = null
-            } catch (t: UnsatisfiedLinkError) {
-                isLoaded = false
-                loadFailureReason = "Native binary lib$LIB_NAME.so is not bundled in this build."
-            } catch (t: SecurityException) {
-                isLoaded = false
-                loadFailureReason = "Security policy blocked loading lib$LIB_NAME.so."
-            }
-            return isLoaded
+        return try {
+            // Accessing Mobile.loadError executes its static initializer and loads libcore_jni.so.
+            val failure = Mobile.loadError
+            loadFailureReason = failure
+            failure == null
+        } catch (t: Throwable) {
+            loadFailureReason = t.message ?: t.javaClass.simpleName
+            false
         }
     }
 
     fun isNativeAvailable(): Boolean = ensureLoaded()
-
-    fun getLoadError(): String? = loadFailureReason
-
-    // External JNI entry points matching native Rust C-ABI exports (libconcord.so)
-    external fun nativeInit(workDir: String): Int
-    external fun nativeStart(configYaml: String, tunFd: Int): Int
-    external fun nativeStop(): Int
-    external fun nativeValidate(configYaml: String): String?
-    external fun nativeGetVersion(): String?
-    external fun nativeGetStatsJson(): String?
-    external fun nativeGetLogs(maxLines: Int): String?
+    fun getLoadError(): String? = loadFailureReason ?: runCatching { Mobile.loadError }.getOrNull()
 }

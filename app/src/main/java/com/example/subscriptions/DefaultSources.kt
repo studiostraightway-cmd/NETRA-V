@@ -1,95 +1,29 @@
 package com.example.subscriptions
 
 /**
- * Curated list of public GitHub Clash/Mihomo YAML and V2Ray subscription sources:
- * - First 5 match the user's Yalda VPN screenshot verbatim.
- * - Next 7 are verified public open-source aggregator feeds found on GitHub.
- * Note: Public community nodes change frequently and are always fetched/validated with
- * HTTPS-only, SSRF protection, and size/timeout caps.
+ * Public Clash/Mihomo and URI subscription sources. These are mutable community feeds,
+ * not individually operated VPN servers or a guarantee of availability or safety.
  */
 object DefaultSources {
-
-    data class PresetSource(
-        val name: String,
-        val description: String,
-        val url: String,
-        val category: String
-    )
+    data class PresetSource(val name: String, val description: String, val url: String, val category: String)
 
     val presets: List<PresetSource> = listOf(
-        // Exact 5 sources from user's attached screenshot
-        PresetSource(
-            name = "Zhuhaiuk Free Nodes",
-            description = "Clash YAML auto-generated free node pool (Screenshot Preset)",
-            url = "https://raw.githubusercontent.com/zhuhaiuk/free-nodes/main/clash_config.yaml",
-            category = "CLASH_YAML"
-        ),
-        PresetSource(
-            name = "Lemonnova Clash Nodes",
-            description = "Community Clash YAML subscription (Screenshot Preset)",
-            url = "https://raw.githubusercontent.com/lemonnova/free-clash-nodes/main/clash.yaml",
-            category = "CLASH_YAML"
-        ),
-        PresetSource(
-            name = "Passionsu Free Nodes",
-            description = "Multi-region Clash YAML feed (Screenshot Preset)",
-            url = "https://raw.githubusercontent.com/passionsu-su/free-nodes/main/clash/cn.yaml",
-            category = "CLASH_YAML"
-        ),
-        PresetSource(
-            name = "Au1rxx Verified Clash",
-            description = "Hourly verified free VPN subscriptions (Screenshot Preset)",
-            url = "https://raw.githubusercontent.com/Au1rxx/free-vpn-subscriptions/main/output/clash.yaml",
-            category = "CLASH_YAML"
-        ),
-        PresetSource(
-            name = "Komeiji6 CMFA Merged",
-            description = "Merged Clash Meta / CMFA configuration (Screenshot Preset)",
-            url = "https://raw.githubusercontent.com/Komeiji6/Clash-config/main/cmfa-merged-config.yaml",
-            category = "CLASH_YAML"
-        ),
-        // Additional verified open-source GitHub aggregators
-        PresetSource(
-            name = "Peasoft NoMoreWalls (Meta)",
-            description = "Popular open-source Clash Meta / Mihomo aggregator",
-            url = "https://raw.githubusercontent.com/peasoft/NoMoreWalls/master/list.meta.yml",
-            category = "CLASH_YAML"
-        ),
-        PresetSource(
-            name = "Mahdibland V2RayAggregator",
-            description = "Speed-tested merged YAML aggregator feed",
-            url = "https://raw.githubusercontent.com/mahdibland/V2RayAggregator/master/sub/sub_merge_yaml.yml",
-            category = "CLASH_YAML"
-        ),
-        PresetSource(
-            name = "Mahdibland Eternity",
-            description = "Curated Eternity Shadowsocks/Proxy YAML pool",
-            url = "https://raw.githubusercontent.com/mahdibland/ShadowsocksAggregator/master/Eternity.yml",
-            category = "CLASH_YAML"
-        ),
-        PresetSource(
-            name = "Snakem982 ProxyPool Meta",
-            description = "Automated Clash Meta YAML proxy pool",
-            url = "https://raw.githubusercontent.com/snakem982/proxypool/main/source/clash-meta-2.yaml",
-            category = "CLASH_YAML"
-        ),
-        PresetSource(
-            name = "Ermaozi Get Subscribe",
-            description = "Public Clash YAML subscription mirror",
-            url = "https://raw.githubusercontent.com/ermaozi/get_subscribe/main/subscribe/clash.yml",
-            category = "CLASH_YAML"
-        ),
-        PresetSource(
-            name = "Peasoft NoMoreWalls (TXT)",
-            description = "Plain-text / Base64 proxy URI list mirror",
-            url = "https://raw.githubusercontent.com/peasoft/NoMoreWalls/master/list.txt",
-            category = "URI_LIST"
-        ),
-        PresetSource(
-            name = "Barry-Far V2Ray Configs",
-            description = "Frequently refreshed public multi-protocol subscription list",
-            url = "https://raw.githubusercontent.com/barry-far/V2ray-Config/main/All_Configs_Sub.txt",
-            category = "URI_LIST"
-        )
+        PresetSource("Zhuhaiuk Free Nodes", "Clash YAML community feed", "https://raw.githubusercontent.com/zhuhaiuk/free-nodes/main/clash_config.yaml", "CLASH_YAML"),
+        PresetSource("Lemonnova Clash Nodes", "Clash YAML community feed", "https://raw.githubusercontent.com/lemonnova/free-clash-nodes/main/clash.yaml", "CLASH_YAML"),
+        PresetSource("Passionsu Free Nodes", "Multi-region Clash YAML feed", "https://raw.githubusercontent.com/passionsu-su/free-nodes/main/clash/cn.yaml", "CLASH_YAML"),
+        PresetSource("Au1rxx Verified Clash", "Current public Clash feed; migrated from the obsolete screenshot path", "https://raw.githubusercontent.com/Au1rxx/free-vpn-subscriptions/main/output/clash.yaml", "CLASH_YAML"),
+        PresetSource("Komeiji6 CMFA Merged", "Merged Clash Meta / CMFA configuration", "https://raw.githubusercontent.com/Komeiji6/Clash-config/main/cmfa-merged-config.yaml", "CLASH_YAML"),
+        PresetSource("Peasoft NoMoreWalls Meta", "Clash Meta / Mihomo aggregator", "https://raw.githubusercontent.com/peasoft/NoMoreWalls/master/list.meta.yml", "CLASH_YAML"),
+        PresetSource("Mahdibland V2RayAggregator", "Merged YAML aggregator feed", "https://raw.githubusercontent.com/mahdibland/V2RayAggregator/master/sub/sub_merge_yaml.yml", "CLASH_YAML"),
+        PresetSource("Mahdibland Eternity", "Public Shadowsocks / proxy YAML pool", "https://raw.githubusercontent.com/mahdibland/ShadowsocksAggregator/master/Eternity.yml", "CLASH_YAML"),
+        PresetSource("Snakem982 ProxyPool Meta", "Automated Clash Meta proxy pool", "https://raw.githubusercontent.com/snakem982/proxypool/main/source/clash-meta-2.yaml", "CLASH_YAML"),
+        PresetSource("Ermaozi Get Subscribe", "Public Clash YAML mirror", "https://raw.githubusercontent.com/ermaozi/get_subscribe/main/subscribe/clash.yml", "CLASH_YAML"),
+        PresetSource("Peasoft NoMoreWalls TXT", "Plain-text / Base64 proxy URI feed", "https://raw.githubusercontent.com/peasoft/NoMoreWalls/master/list.txt", "URI_LIST"),
+        PresetSource("Barry-Far V2Ray Configs", "Public multi-protocol subscription list", "https://raw.githubusercontent.com/barry-far/V2ray-Config/main/All_Configs_Sub.txt", "URI_LIST"),
+        PresetSource("Jifeng250 Free Nodes", "Auto-refreshed Clash/Mihomo feed", "https://raw.githubusercontent.com/jifeng250/free-nodes/main/clash.yaml", "CLASH_YAML"),
+        PresetSource("Guo0914 Free Node", "Community Clash subscription", "https://raw.githubusercontent.com/guo0914/Free-Node/main/clash.yaml", "CLASH_YAML"),
+        PresetSource("Haiwanai Daily Nodes", "Daily checked public Clash feed", "https://raw.githubusercontent.com/haiwanai/free-nodes/main/sub.yaml", "CLASH_YAML"),
+        PresetSource("735754647 Free Nodes", "Public Clash feed and connectivity benchmark", "https://735754647.github.io/Free-Nodes/clash.yaml", "CLASH_YAML"),
+        PresetSource("Wzmwayne Sanitized Nodes", "Sanitized Clash YAML feed", "https://raw.githubusercontent.com/wzmwayne/proxy-node/main/output/yoyapai/clash.yaml", "CLASH_YAML")
     )
 }
