@@ -13,7 +13,7 @@ object ConcordNativeBridge {
             // Accessing Mobile.loadError executes its static initializer and loads libcore_jni.so.
             // Its linker may also need libconcord.so and the NDK libc++_shared.so dependency.
             val failure = Mobile.loadError
-            loadFailureReason = failure?.takeIf { it.isNotBlank() }?.let(LogRedactor::redact)
+            loadFailureReason = failure?.takeIf { it.isNotBlank() }?.let { LogRedactor.redact(it) }
             failure == null
         } catch (t: Throwable) {
             loadFailureReason = describeFailure(t)
@@ -27,7 +27,7 @@ object ConcordNativeBridge {
         loadFailureReason ?: runCatching { Mobile.loadError }
             .getOrNull()
             ?.takeIf { it.isNotBlank() }
-            ?.let(LogRedactor::redact)
+            ?.let { LogRedactor.redact(it) }
 
     private fun describeFailure(error: Throwable): String {
         val chain = generateSequence(error) { it.cause }
