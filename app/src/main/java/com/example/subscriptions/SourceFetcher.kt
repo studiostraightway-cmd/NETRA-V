@@ -92,6 +92,19 @@ class SourceFetcher(
             if (a == 255) return true
         }
         if (address is Inet6Address && bytes.size == 16) {
+            // IPv4-mapped IPv6 and well-known NAT64 addresses can still target private IPv4.
+            val isIpv4Mapped = bytes.take(10).all { it.toInt() == 0 } &&
+                (bytes[10].toInt() and 0xFF) == 0xFF &&
+                (bytes[11].toInt() and 0xFF) == 0xFF
+            val isWellKnownNat64 = (bytes[0].toInt() and 0xFF) == 0x00 &&
+                (bytes[1].toInt() and 0xFF) == 0x64 &&
+                (bytes[2].toInt() and 0xFF) == 0xFF &&
+                (bytes[3].toInt() and 0xFF) == 0x9B
+            if (isIpv4Mapped || isWellKnownNat64) {
+                val embeddedV4 = InetAddress.getByAddress(bytes.copyOfRange(12, 16))
+                if (isBlockedAddress(embeddedV4)) return true
+            }
+
             val first = bytes[0].toInt() and 0xFF
             val second = bytes[1].toInt() and 0xFF
             // Unique-local fc00::/7, documentation 2001:db8::/32,
@@ -151,7 +164,7 @@ class SourceFetcher(
             // Pin the exact addresses that were checked above. OkHttp must not perform
             // a second DNS lookup that could return a different (private) address.
             val pinnedClient = client.newBuilder()
-                 .dns(object : Dns {
+                .dns(object : Dns {
                     override fun lookup(hostname: String): List<InetAddress> {
                         if (!hostname.equals(parsed.host, ignoreCase = true)) {
                             throw UnknownHostException("Unexpected hostname during pinned source fetch")
