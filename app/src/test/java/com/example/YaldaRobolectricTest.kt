@@ -9,6 +9,7 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.configuration.ConfigRepository
 import com.example.security.SecureStorage
+import com.example.subscriptions.DefaultSources
 import com.example.storage.AppSettingsEntity
 import com.example.storage.BackupManager
 import com.example.storage.YaldaDatabase
@@ -145,10 +146,10 @@ class YaldaRobolectricTest {
     }
 
     @Test
-    fun defaultSources_seedsAllTwelveOnceWithoutDuplicates() = runBlocking {
+    fun defaultSources_seedsEveryPresetOnceWithoutDuplicates() = runBlocking {
         val repo = ConfigRepository(db, SecureStorage(context))
         val firstAdded = repo.ensureDefaultSourcesIfEmpty()
-        assertEquals(12, firstAdded)
+        assertEquals(DefaultSources.presets.size, firstAdded)
 
         // Calling again must not duplicate any preset URL
         val secondAdded = repo.restoreDefaultSources()
