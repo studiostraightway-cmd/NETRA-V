@@ -159,6 +159,33 @@ object SmartSelector {
         )
     }
 
+    fun isUdpNative(server: ServerEntity): Boolean =
+        server.protocol.equals("HYSTERIA2", ignoreCase = true) ||
+            server.protocol.equals("WIREGUARD", ignoreCase = true) ||
+            server.protocol.equals("TUIC", ignoreCase = true) ||
+            server.network.lowercase() in setOf("udp", "quic", "tuic", "hysteria2")
+
+    /**
+     * TCP probes cannot verify UDP-native transports. Keep these nodes explicitly
+     * unverified and use them only as a last resort for an actual Concord handshake.
+     */
+    fun selectUnverifiedUdpFallback(
+        servers: List<ServerEntity>,
+        currentServerId: Long? = null,
+        nowMs: Long = System.currentTimeMillis()
+    ): ServerEntity? = servers.asSequence()
+        .filter { it.isValid && isUdpNative(it) }
+        .filter { it.healthStatus == "UNKNOWN" && it.latencyMs == null }
+        .filter { it.cooldownUntil <= nowMs }
+        .sortedWith(
+            compareByDescending<ServerEntity> { it.id == currentServerId }
+                .thenByDescending { it.isLastSuccessful }
+                .thenByDescending { it.successRate }
+                .thenByDescending { it.stabilityScore }
+                .thenBy { it.id }
+        )
+        .firstOrNull()
+
     /**
      * Returns a bounded, deterministic group for first-pass live probing.
      * Explicitly selected and last-successful nodes are tried first; invalid or cooling-down
