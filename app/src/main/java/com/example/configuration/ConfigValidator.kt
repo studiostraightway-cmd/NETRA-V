@@ -1,5 +1,9 @@
 package com.example.configuration
 
+import java.net.Inet4Address
+import java.net.Inet6Address
+import java.net.InetAddress
+
 /**
  * Strictly validates parsed VPN/Proxy nodes before persistence or core handoff.
  * Rejects malformed hosts, invalid ports, unsupported protocols, and incomplete credentials.
@@ -87,9 +91,10 @@ object ConfigValidator {
 
     private fun isValidHost(host: String): Boolean {
         if (host.contains(':')) {
-            // Basic IPv6 sanity check
-            return host.all { it.isDigit() || it in 'a'..'f' || it in 'A'..'F' || it == ':' || it == '.' } &&
-                host.count { it == ':' } >= 2
+            if (!host.all { it.isDigit() || it in 'a'..'f' || it in 'A'..'F' || it == ':' || it == '.' }) {
+                return false
+            }
+            return runCatching { InetAddress.getByName(host) is Inet6Address }.getOrDefault(false)
         }
         val ipMatch = ipv4Pattern.matchEntire(host)
         if (ipMatch != null) {
@@ -98,13 +103,53 @@ object ConfigValidator {
         return hostnamePattern.matches(host)
     }
 
+    /**
+     * Rejects literal non-public endpoints and local-only hostnames. Hostnames are not
+     * resolved here: doing so synchronously would add network I/O and still leave a
+     * DNS-rebinding window in the native core's later connection lookup.
+     */
     private fun isLoopbackOrMetadata(host: String): Boolean {
-        val h = host.lowercase()
-        return h == "localhost" ||
-            h.startsWith("127.") ||
-            h == "0.0.0.0" ||
-            h == "::1" ||
-            h == "169.254.169.254" ||
-            h.startsWith("169.254.")
+        val h = host.lowercase().trimEnd('.')
+        if (h == "localhost" || h.endsWith(".localhost") ||
+            h.endsWith(".local") || h.endsWith(".internal") ||
+            h == "metadata.google.internal"
+        ) return true
+
+        val isIpv4Literal = ipv4Pattern.matches(h)
+        val isIpv6Literal = h.contains(':')
+        if (!isIpv4Literal && !isIpv6Literal) return false
+
+        val address = runCatching { InetAddress.getByName(h) }.getOrNull() ?: return true
+        if (address.isAnyLocalAddress || address.isLoopbackAddress ||
+            address.isLinkLocalAddress || address.isSiteLocalAddress ||
+            address.isMulticastAddress
+        ) return true
+
+        val bytes = address.address
+        if (address is Inet4Address && bytes.size == 4) {
+            val a = bytes[0].toInt() and 0xFF
+            val b = bytes[1].toInt() and 0xFF
+            val c = bytes[2].toInt() and 0xFF
+            if (a == 0 || a == 100 && b in 64..127 ||
+                a == 192 && ((b == 0 && (c == 0 || c == 2)) || b == 168) ||
+                a == 198 && (b == 18 || b == 19 || b == 51 && c == 100) ||
+                a == 203 && b == 0 && c == 113 ||
+                a >= 224
+            ) return true
+        }
+
+        if (address is Inet6Address && bytes.size == 16) {
+            val first = bytes[0].toInt() and 0xFF
+            val second = bytes[1].toInt() and 0xFF
+            if ((first and 0xFE) == 0xFC) return true // fc00::/7
+            if (first == 0x20 && second == 0x01 &&
+                (bytes[2].toInt() and 0xFF) == 0x0D &&
+                (bytes[3].toInt() and 0xFF) == 0xB8
+            ) return true // 2001:db8::/32
+            if (first == 0x01 && second == 0x00 &&
+                bytes.drop(2).take(6).all { it.toInt() == 0 }
+            ) return true // 100::/64 discard-only
+        }
+        return false
     }
 }
