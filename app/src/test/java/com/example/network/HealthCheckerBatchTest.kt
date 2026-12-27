@@ -71,6 +71,24 @@ class HealthCheckerBatchTest {
     }
 
     @Test
+    fun udpNativeNodeIsNotMisclassifiedByTcpProbe() = runBlocking {
+        val dao = RecordingDao()
+        var tcpCalls = 0
+        val checker = HealthChecker(dao) { _, _, _ ->
+            tcpCalls++
+            HealthChecker.ProbeSample(success = false, rttMs = null, error = "connection refused")
+        }
+
+        val udpNode = server(9).copy(protocol = "HYSTERIA2", network = "udp")
+        val result = checker.probeServer(udpNode, samples = 2)
+
+        assertEquals(0, tcpCalls)
+        assertEquals("UNKNOWN", result.status)
+        assertTrue(result.errorReason.orEmpty().contains("UDP-native"))
+        assertTrue(dao.entries.isEmpty())
+    }
+
+    @Test
     fun batchClampsRequestedConcurrencyAndProbeTimeoutToSafeBounds() = runBlocking {
         val dao = RecordingDao()
         val observedTimeouts = mutableListOf<Int>()
