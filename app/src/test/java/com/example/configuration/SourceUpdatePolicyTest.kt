@@ -61,6 +61,19 @@ class SourceUpdatePolicyTest {
     }
 
     @Test
+    fun allowsExplicitRollbackToAnOlderButValidRevision() {
+        val olderRevision = report(anomaly = "Sudden node drop detected")
+        assertFalse(SourceUpdatePolicy.evaluate(olderRevision, previousValidCount = 20).accepted)
+        assertTrue(
+            SourceUpdatePolicy.evaluate(
+                olderRevision,
+                previousValidCount = 20,
+                allowAnomalyOverride = true
+            ).accepted
+        )
+    }
+
+    @Test
     fun permitsAFeedWhoseNodesAreAlreadyPresentInOtherSources() {
         val result = SourceUpdatePolicy.evaluate(
             report(valid = emptyList(), duplicates = 5),
