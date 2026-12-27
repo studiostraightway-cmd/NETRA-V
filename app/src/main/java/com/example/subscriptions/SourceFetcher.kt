@@ -4,7 +4,6 @@ import com.example.security.LogRedactor
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -86,7 +85,7 @@ class SourceFetcher(
             if (a == 100 && b in 64..127) return true
             if (a == 169 && b == 254) return true
             if (a == 172 && b in 16..31) return true
-            if (a == 192 && (b == 0 || (b == 168))) return true
+            if (a == 192 && ((b == 0 && c == 0) || b == 168)) return true
             if (a == 198 && (b == 18 || b == 19 || (b == 51 && c == 100))) return true
             if (a == 203 && b == 0 && c == 113) return true
             if (a == 255) return true
