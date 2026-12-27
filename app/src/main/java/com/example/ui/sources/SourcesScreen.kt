@@ -201,6 +201,12 @@ fun SourcesScreen(
                 }
             }
 
+            if (isRefreshing) {
+                item {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
+            }
+
             item {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -699,7 +705,7 @@ private fun SourceSummaryTile(
             Text(
                 text = value,
                 style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                color = accent
+                color = accent ?: MaterialTheme.colorScheme.onSurface
             )
             Text(
                 text = label,
@@ -876,7 +882,7 @@ private fun SourceMetric(
     label: String,
     value: Int,
     modifier: Modifier = Modifier,
-    accent: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.onSurface
+    accent: androidx.compose.ui.graphics.Color? = null
 ) {
     Surface(
         modifier = modifier,
