@@ -104,6 +104,22 @@ class HealthCheckerBatchTest {
     }
 
     @Test
+    fun udpNativeNodeRejectsMixedPublicAndPrivateDnsAnswers() = runBlocking {
+        val checker = HealthChecker(
+            healthDao = RecordingDao(),
+            dnsResolver = {
+                arrayOf(
+                    java.net.InetAddress.getByName("1.1.1.1"),
+                    java.net.InetAddress.getByName("192.168.1.20")
+                )
+            }
+        )
+        val result = checker.probeServer(server(11).copy(protocol = "WIREGUARD"), samples = 1)
+        assertEquals("UNKNOWN", result.status)
+        assertTrue(result.errorReason.orEmpty().contains("Blocked or empty UDP endpoint DNS answer"))
+    }
+
+    @Test
     fun batchClampsRequestedConcurrencyAndProbeTimeoutToSafeBounds() = runBlocking {
         val dao = RecordingDao()
         val observedTimeouts = mutableListOf<Int>()
