@@ -26,7 +26,8 @@ class ConfigValidatorSecurityTest {
             "192.0.2.10",
             "198.51.100.10",
             "203.0.113.10",
-            "224.0.0.1"
+            "224.0.0.1",
+            "0177.0.0.1"
         )
         blocked.forEach { host ->
             assertFalse("$host must not be accepted as a public proxy endpoint", ConfigValidator.validate(node(host)).isValid)
@@ -60,6 +61,13 @@ class ConfigValidatorSecurityTest {
     @Test
     fun allowsOrdinaryPublicIpv6Literal() {
         assertTrue(ConfigValidator.validate(node("2001:4860:4860::8888")).isValid)
+    }
+
+    @Test
+    fun rejectsNonCanonicalNumericHostForms() {
+        listOf("127.1", "2130706433", "0177.0.0.1").forEach { host ->
+            assertFalse("$host must be rejected", ConfigValidator.validate(node(host)).isValid)
+        }
     }
 
     @Test
