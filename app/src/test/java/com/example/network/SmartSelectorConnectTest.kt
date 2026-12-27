@@ -91,8 +91,14 @@ class SmartSelectorConnectTest {
 
     @Test
     fun udpFallbackOnlySelectsUnverifiedUdpNodesAfterTcpCandidatesFail() {
-        val udp = server(1, health = "UNKNOWN", testedAt = 100_000L).copy(protocol = "HYSTERIA2")
-        val wireguard = server(2, health = "UNKNOWN", testedAt = 100_000L).copy(protocol = "WIREGUARD")
+        val udp = server(1, health = "UNKNOWN", testedAt = 100_000L).copy(
+            protocol = "HYSTERIA2",
+            selectionRationale = SmartSelector.UDP_DNS_VALIDATED_MARKER
+        )
+        val wireguard = server(2, health = "UNKNOWN", testedAt = 100_000L).copy(
+            protocol = "WIREGUARD",
+            selectionRationale = SmartSelector.UDP_DNS_VALIDATED_MARKER
+        )
         val tcpUnknown = server(3, health = "UNKNOWN", testedAt = 100_000L)
         val invalidUdp = udp.copy(id = 4, isValid = false)
         val coolingUdp = udp.copy(id = 5, cooldownUntil = 200_000L)
