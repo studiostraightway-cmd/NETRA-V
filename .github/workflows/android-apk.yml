@@ -16,7 +16,7 @@ concurrency:
 
 jobs:
   build-debug-apk:
-    name: Build native Concord and Android APK
+    name: Build native Concord and Android APKs
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
@@ -73,10 +73,10 @@ jobs:
             test -s "app/src/main/jniLibs/${abi}/libcore_jni.so"
           done
 
-      - name: Build debug APK
+      - name: Build universal debug APK
         run: ./gradlew --no-daemon --stacktrace :app:assembleDebug
 
-      - name: Verify APK exists
+      - name: Verify debug APK exists
         run: |
           test -s app/build/outputs/apk/debug/app-debug.apk
           ls -lh app/build/outputs/apk/debug/app-debug.apk
@@ -86,6 +86,38 @@ jobs:
         with:
           name: NETRA-V-debug-native-apk
           path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Build R8-optimized APK variants
+        run: ./gradlew --no-daemon --stacktrace -PNETRA_SPLIT_ABI=true :app:assembleOptimized
+
+      - name: Verify optimized APK variants and signatures
+        shell: bash
+        run: |
+          set -euo pipefail
+          OUT="app/build/outputs/apk/optimized"
+          test -d "$OUT"
+          mapfile -t apks < <(find "$OUT" -maxdepth 1 -type f -name '*.apk' | sort)
+          test "${#apks[@]}" -eq 3
+          for abi in arm64-v8a armeabi-v7a universal; do
+            found=0
+            for apk in "${apks[@]}"; do
+              if [[ "$apk" == *"$abi"* ]]; then found=1; fi
+            done
+            test "$found" -eq 1
+          done
+          for apk in "${apks[@]}"; do
+            test -s "$apk"
+            "${ANDROID_HOME}/build-tools/36.0.0/apksigner" verify --verbose "$apk"
+            ls -lh "$apk"
+          done
+
+      - name: Upload optimized APK variants
+        uses: actions/upload-artifact@v4
+        with:
+          name: NETRA-V-v0.2.1-optimized-apks
+          path: app/build/outputs/apk/optimized/*.apk
           if-no-files-found: error
           retention-days: 30
 
