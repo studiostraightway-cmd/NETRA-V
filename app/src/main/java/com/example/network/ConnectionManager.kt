@@ -154,12 +154,25 @@ class ConnectionManager(
             ).also { configRepository.updateServerHealth(it) }
         }
 
-        return SmartSelector.selectBest(
+        val rankedTcp = SmartSelector.selectBest(
             servers = refreshed,
             weights = weights,
             currentServerId = settings.selectedServerId,
             nowMs = System.currentTimeMillis()
         )?.server
+        if (rankedTcp != null) return rankedTcp
+
+        val unverifiedUdp = SmartSelector.selectUnverifiedUdpFallback(
+            servers = refreshed,
+            currentServerId = settings.selectedServerId,
+            nowMs = System.currentTimeMillis()
+        ) ?: return null
+
+        val annotatedUdp = unverifiedUdp.copy(
+            selectionRationale = "UDP-native transport; TCP preflight not applicable. Concord handshake is the connection test."
+        )
+        configRepository.updateServerHealth(annotatedUdp)
+        return annotatedUdp
     }
 
     private companion object {
