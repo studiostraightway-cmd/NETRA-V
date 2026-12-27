@@ -95,7 +95,9 @@ class ConnectionManager(
             currentServerId = settings.selectedServerId,
             nowMs = now
         )
-        if (cached != null) {
+        // A transport change or failed tunnel invalidates the old network's reachability sample.
+        // Recovery always re-probes instead of trusting a still-young result from the previous network.
+        if (cached != null && !isRecovery) {
             configRepository.updateServerHealth(cached.server)
             return cached.server
         }
