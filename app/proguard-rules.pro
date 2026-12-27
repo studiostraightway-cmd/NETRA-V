@@ -13,3 +13,10 @@
 
 # Room discovers its generated implementation by convention/reflection.
 -keep class * extends androidx.room.RoomDatabase { *; }
+
+
+# OkHttp probes these optional TLS providers reflectively. Android uses its platform
+# TLS provider; these integrations are not bundled runtime dependencies for this app.
+-dontwarn org.bouncycastle.jsse.**
+-dontwarn org.conscrypt.**
+-dontwarn org.openjsse.**
