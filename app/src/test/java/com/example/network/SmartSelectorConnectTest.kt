@@ -110,6 +110,12 @@ class SmartSelectorConnectTest {
         )
 
         assertEquals(2L, picked?.id)
+        assertNull(
+            SmartSelector.selectUnverifiedUdpFallback(
+                servers = listOf(udp.copy(selectionRationale = "DNS failed")),
+                nowMs = 100_000L
+            )
+        )
         assertTrue(SmartSelector.isUdpNative(udp))
         assertFalse(SmartSelector.isUdpNative(tcpUnknown))
     }
