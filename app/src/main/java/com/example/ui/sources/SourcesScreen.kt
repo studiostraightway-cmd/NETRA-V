@@ -222,7 +222,7 @@ fun SourcesScreen(
                         label = if (strings.isRtl) "فعال" else "Enabled",
                         value = sources.count { it.enabled }.toString(),
                         modifier = Modifier.weight(1f),
-                        accent = YaldaEmerald
+                        accent = MaterialTheme.colorScheme.tertiary
                     )
                     SourceSummaryTile(
                         label = if (strings.isRtl) "نیازمند بررسی" else "Attention",
@@ -232,7 +232,7 @@ fun SourcesScreen(
                                 it.lastStatus.uppercase() in setOf("WARNING", "ERROR")
                         }.toString(),
                         modifier = Modifier.weight(1f),
-                        accent = YaldaAmber
+                        accent = MaterialTheme.colorScheme.error
                     )
                 }
             }
@@ -825,15 +825,15 @@ private fun SourceCard(
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 SourceMetric(strings.extracted, source.extractedCount, Modifier.weight(1f))
-                SourceMetric(strings.valid, source.validCount, Modifier.weight(1f), YaldaEmerald)
-                SourceMetric(strings.duplicates, source.duplicateCount, Modifier.weight(1f), YaldaAmber)
-                SourceMetric(strings.invalid, source.invalidCount, Modifier.weight(1f), if (source.invalidCount > 0) YaldaRubyBright else MaterialTheme.colorScheme.onSurfaceVariant)
+                SourceMetric(strings.valid, source.validCount, Modifier.weight(1f), MaterialTheme.colorScheme.tertiary)
+                SourceMetric(strings.duplicates, source.duplicateCount, Modifier.weight(1f), MaterialTheme.colorScheme.secondary)
+                SourceMetric(strings.invalid, source.invalidCount, Modifier.weight(1f), if (source.invalidCount > 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
             }
 
             source.anomalyWarning?.let { warning ->
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = YaldaAmber, modifier = Modifier.size(17.dp))
-                    Text(warning, style = MaterialTheme.typography.bodySmall, color = YaldaAmber)
+                    Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(17.dp))
+                    Text(warning, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
                 }
             }
             source.lastError?.let { error ->
