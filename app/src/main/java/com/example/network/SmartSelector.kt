@@ -169,6 +169,8 @@ object SmartSelector {
      * TCP probes cannot verify UDP-native transports. Keep these nodes explicitly
      * unverified and use them only as a last resort for an actual Concord handshake.
      */
+    const val UDP_DNS_VALIDATED_MARKER = "UDP endpoint DNS validation passed"
+
     fun selectUnverifiedUdpFallback(
         servers: List<ServerEntity>,
         currentServerId: Long? = null,
@@ -176,6 +178,7 @@ object SmartSelector {
     ): ServerEntity? = servers.asSequence()
         .filter { it.isValid && isUdpNative(it) }
         .filter { it.healthStatus == "UNKNOWN" && it.latencyMs == null }
+        .filter { it.selectionRationale.contains(UDP_DNS_VALIDATED_MARKER) }
         .filter { it.cooldownUntil <= nowMs }
         .sortedWith(
             compareByDescending<ServerEntity> { it.id == currentServerId }
