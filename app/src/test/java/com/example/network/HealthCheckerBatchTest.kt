@@ -71,21 +71,36 @@ class HealthCheckerBatchTest {
     }
 
     @Test
-    fun udpNativeNodeIsNotMisclassifiedByTcpProbe() = runBlocking {
+    fun udpNativeNodeSkipsTcpButRequiresPublicDnsAnswer() = runBlocking {
         val dao = RecordingDao()
         var tcpCalls = 0
-        val checker = HealthChecker(dao) { _, _, _ ->
-            tcpCalls++
-            HealthChecker.ProbeSample(success = false, rttMs = null, error = "connection refused")
-        }
+        val checker = HealthChecker(
+            healthDao = dao,
+            dnsResolver = { arrayOf(java.net.InetAddress.getByName("1.1.1.1")) },
+            tcpProber = { _, _, _ ->
+                tcpCalls++
+                HealthChecker.ProbeSample(success = false, rttMs = null, error = "connection refused")
+            }
+        )
 
         val udpNode = server(9).copy(protocol = "HYSTERIA2", network = "udp")
         val result = checker.probeServer(udpNode, samples = 2)
 
         assertEquals(0, tcpCalls)
         assertEquals("UNKNOWN", result.status)
-        assertTrue(result.errorReason.orEmpty().contains("UDP-native"))
+        assertTrue(result.errorReason.orEmpty().contains(SmartSelector.UDP_DNS_VALIDATED_MARKER))
         assertTrue(dao.entries.isEmpty())
+    }
+
+    @Test
+    fun udpNativeNodeRejectsPrivateDnsAnswer() = runBlocking {
+        val checker = HealthChecker(
+            healthDao = RecordingDao(),
+            dnsResolver = { arrayOf(java.net.InetAddress.getByName("10.0.0.1")) }
+        )
+        val result = checker.probeServer(server(10).copy(protocol = "WIREGUARD"), samples = 1)
+        assertEquals("UNKNOWN", result.status)
+        assertTrue(result.errorReason.orEmpty().contains("Blocked or empty UDP endpoint DNS answer"))
     }
 
     @Test
