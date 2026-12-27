@@ -58,6 +58,11 @@ class ConfigValidatorSecurityTest {
     }
 
     @Test
+    fun allowsOrdinaryPublicIpv6Literal() {
+        assertTrue(ConfigValidator.validate(node("2001:4860:4860::8888")).isValid)
+    }
+
+    @Test
     fun rejectsMalformedIpv6Literal() {
         assertFalse(ConfigValidator.validate(node("::::not-ipv6")).isValid)
     }
