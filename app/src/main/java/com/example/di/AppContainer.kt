@@ -54,6 +54,7 @@ class AppContainer(context: Context) {
         configRepository = configRepository,
         historyRepository = historyRepository,
         networkMonitor = networkMonitor,
+        healthChecker = healthChecker,
         scope = appScope
     )
 
