@@ -42,9 +42,10 @@ class SourceManager(
                     SourceSyncResult(
                         sourceId = source.id,
                         sourceName = source.name,
-                        success = report.validNodes.isNotEmpty() || report.duplicateCount > 0,
+                        success = report.anomalyWarning == null &&
+                            (report.validNodes.isNotEmpty() || report.duplicateCount > 0),
                         report = report,
-                        error = if (report.validNodes.isEmpty() && report.duplicateCount == 0) {
+                        error = report.anomalyWarning ?: if (report.validNodes.isEmpty() && report.duplicateCount == 0) {
                             report.invalidEntries.firstOrNull() ?: "No valid nodes extracted"
                         } else null
                     )
@@ -101,9 +102,10 @@ class SourceManager(
             SourceSyncResult(
                 sourceId = sourceId,
                 sourceName = name,
-                success = report.validNodes.isNotEmpty() || report.duplicateCount > 0,
+                success = report.anomalyWarning == null &&
+                    (report.validNodes.isNotEmpty() || report.duplicateCount > 0),
                 report = report,
-                error = if (report.validNodes.isEmpty() && report.duplicateCount == 0) {
+                error = report.anomalyWarning ?: if (report.validNodes.isEmpty() && report.duplicateCount == 0) {
                     report.invalidEntries.firstOrNull() ?: "No valid nodes found"
                 } else null
             )
