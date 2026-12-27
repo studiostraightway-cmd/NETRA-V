@@ -56,8 +56,8 @@ val YaldaTypography = Typography(
     titleSmall = TextStyle(
         fontFamily = VazirmatnFamily,
         fontWeight = FontWeight.Medium,
-        fontSize = 14.sp,
-        lineHeight = 20.sp
+        fontSize = 15.sp,
+        lineHeight = 22.sp
     ),
     bodyLarge = TextStyle(
         fontFamily = VazirmatnFamily,
@@ -74,8 +74,8 @@ val YaldaTypography = Typography(
     bodySmall = TextStyle(
         fontFamily = VazirmatnFamily,
         fontWeight = FontWeight.Normal,
-        fontSize = 12.sp,
-        lineHeight = 16.sp
+        fontSize = 13.sp,
+        lineHeight = 19.sp
     ),
     labelLarge = TextStyle(
         fontFamily = VazirmatnFamily,
@@ -92,7 +92,7 @@ val YaldaTypography = Typography(
     labelSmall = TextStyle(
         fontFamily = VazirmatnFamily,
         fontWeight = FontWeight.Medium,
-        fontSize = 11.sp,
-        lineHeight = 14.sp
+        fontSize = 12.sp,
+        lineHeight = 17.sp
     )
 )
