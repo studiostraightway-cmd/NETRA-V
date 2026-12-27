@@ -26,7 +26,7 @@ val NetraThemeChoices = listOf(
     NetraThemeChoice("FOREST", "جنگل", "Forest", NetraThemeForestSwatch),
     NetraThemeChoice("GRAPHITE", "ذغالی", "Graphite", NetraThemeGraphiteSwatch),
     NetraThemeChoice("LIGHT", "روشن", "Light", NetraThemeLightSwatch),
-    NetraThemeChoice("SYSTEM", "هماهنگ با دستگاه", "System", NetraThemeSystemSwatch)
+    NetraThemeChoice("SYSTEM", "سیستم", "System", NetraThemeSystemSwatch)
 )
 
 private val MidnightDarkScheme = darkColorScheme(
