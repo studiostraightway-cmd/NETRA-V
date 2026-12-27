@@ -103,7 +103,11 @@ class ConfigRepository(
      * Parses, validates, deduplicates, stores a new immutable config revision (encrypted at rest),
      * and atomically updates the source's servers without affecting other sources.
      */
-    suspend fun ingestRawConfig(sourceId: Long, rawContent: String): ParseReport {
+    suspend fun ingestRawConfig(
+        sourceId: Long,
+        rawContent: String,
+        allowAnomalyOverride: Boolean = false
+    ): ParseReport {
         val source = db.sourceDao().getById(sourceId)
             ?: throw IllegalArgumentException("Source $sourceId not found")
         val existingOtherFingerprints = db.serverDao().getAll()
@@ -125,7 +129,7 @@ class ConfigRepository(
         )
 
         val now = System.currentTimeMillis()
-        val acceptance = SourceUpdatePolicy.evaluate(report, source.validCount)
+        val acceptance = SourceUpdatePolicy.evaluate(report, source.validCount, allowAnomalyOverride)
         if (!acceptance.accepted) {
             val reason = LogRedactor.redact(
                 acceptance.reason ?: "Configuration update rejected."
@@ -261,7 +265,8 @@ class ConfigRepository(
         val revisions = db.configurationDao().getBySource(sourceId)
         val target = revisions.firstOrNull { it.id == configId } ?: return null
         val raw = runCatching { secureStorage.decrypt(target.encryptedContent) }.getOrNull() ?: return null
-        val report = ingestRawConfig(sourceId, raw)
+        val report = ingestRawConfig(sourceId, raw, allowAnomalyOverride = true)
+        if (report.validNodes.isEmpty() && report.duplicateCount == 0) return null
         db.withTransaction {
             db.configurationDao().deactivateAllForSource(sourceId)
             db.configurationDao().activate(configId)
