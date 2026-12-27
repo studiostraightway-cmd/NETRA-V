@@ -1,5 +1,6 @@
 package com.example.configuration
 
+import java.net.Inet4Address
 import java.net.Inet6Address
 import java.net.InetAddress
 
@@ -109,6 +110,58 @@ object ConfigValidator {
     }
 
     /**
+     * Shared endpoint policy for parsed literals and DNS answers used by network probes.
+     * Returns true for non-public, local, reserved, or special-use addresses.
+     */
+    fun isBlockedEndpointAddress(address: InetAddress): Boolean {
+        if (address.isAnyLocalAddress || address.isLoopbackAddress ||
+            address.isLinkLocalAddress || address.isSiteLocalAddress ||
+            address.isMulticastAddress
+        ) return true
+
+        val bytes = address.address
+        if (address is Inet4Address && bytes.size == 4) {
+            val a = bytes[0].toInt() and 0xFF
+            val b = bytes[1].toInt() and 0xFF
+            val c = bytes[2].toInt() and 0xFF
+            return a == 0 || a == 10 || a == 127 ||
+                a == 100 && b in 64..127 ||
+                a == 169 && b == 254 ||
+                a == 172 && b in 16..31 ||
+                a == 192 && ((b == 0 && (c == 0 || c == 2)) || b == 168) ||
+                a == 198 && (b == 18 || b == 19 || b == 51 && c == 100) ||
+                a == 203 && b == 0 && c == 113 ||
+                a >= 224
+        }
+
+        if (address is Inet6Address && bytes.size == 16) {
+            val mapped = bytes.take(10).all { it.toInt() == 0 } &&
+                (bytes[10].toInt() and 0xFF) == 0xFF &&
+                (bytes[11].toInt() and 0xFF) == 0xFF
+            val wellKnownNat64 = (bytes[0].toInt() and 0xFF) == 0x00 &&
+                (bytes[1].toInt() and 0xFF) == 0x64 &&
+                (bytes[2].toInt() and 0xFF) == 0xFF &&
+                (bytes[3].toInt() and 0xFF) == 0x9B
+            if (mapped || wellKnownNat64) {
+                val embeddedV4 = InetAddress.getByAddress(bytes.copyOfRange(12, 16))
+                if (isBlockedEndpointAddress(embeddedV4)) return true
+            }
+
+            val first = bytes[0].toInt() and 0xFF
+            val second = bytes[1].toInt() and 0xFF
+            if ((first and 0xFE) == 0xFC) return true // fc00::/7
+            if (first == 0x20 && second == 0x01 &&
+                (bytes[2].toInt() and 0xFF) == 0x0D &&
+                (bytes[3].toInt() and 0xFF) == 0xB8
+            ) return true // 2001:db8::/32
+            if (first == 0x01 && second == 0x00 &&
+                bytes.drop(2).take(6).all { it.toInt() == 0 }
+            ) return true // 100::/64 discard-only
+        }
+        return false
+    }
+
+    /**
      * Rejects literal non-public endpoints and local-only hostnames. Hostnames are not
      * resolved here: doing so synchronously would add network I/O and still leave a
      * DNS-rebinding window in the native core's later connection lookup.
@@ -124,42 +177,7 @@ object ConfigValidator {
         val isIpv6Literal = h.contains(':')
         if (!isIpv4Literal && !isIpv6Literal) return false
 
-        if (isIpv4Literal) {
-            val octets = h.split('.').map { it.toIntOrNull() ?: return true }
-            val a = octets[0]
-            val b = octets[1]
-            val c = octets[2]
-            if (a == 0 || a == 10 || a == 127 ||
-                a == 100 && b in 64..127 ||
-                a == 169 && b == 254 ||
-                a == 172 && b in 16..31 ||
-                a == 192 && ((b == 0 && (c == 0 || c == 2)) || b == 168) ||
-                a == 198 && (b == 18 || b == 19 || b == 51 && c == 100) ||
-                a == 203 && b == 0 && c == 113 ||
-                a >= 224
-            ) return true
-            return false
-        }
-
         val address = runCatching { InetAddress.getByName(h) }.getOrNull() ?: return true
-        if (address.isAnyLocalAddress || address.isLoopbackAddress ||
-            address.isLinkLocalAddress || address.isSiteLocalAddress ||
-            address.isMulticastAddress
-        ) return true
-
-        val bytes = address.address
-        if (address is Inet6Address && bytes.size == 16) {
-            val first = bytes[0].toInt() and 0xFF
-            val second = bytes[1].toInt() and 0xFF
-            if ((first and 0xFE) == 0xFC) return true // fc00::/7
-            if (first == 0x20 && second == 0x01 &&
-                (bytes[2].toInt() and 0xFF) == 0x0D &&
-                (bytes[3].toInt() and 0xFF) == 0xB8
-            ) return true // 2001:db8::/32
-            if (first == 0x01 && second == 0x00 &&
-                bytes.drop(2).take(6).all { it.toInt() == 0 }
-            ) return true // 100::/64 discard-only
-        }
-        return false
+        return isBlockedEndpointAddress(address)
     }
 }
