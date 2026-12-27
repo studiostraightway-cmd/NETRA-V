@@ -11,7 +11,11 @@ object SourceUpdatePolicy {
         val reason: String? = null
     )
 
-    fun evaluate(report: ParseReport, previousValidCount: Int): Decision {
+    fun evaluate(
+        report: ParseReport,
+        previousValidCount: Int,
+        allowAnomalyOverride: Boolean = false
+    ): Decision {
         if (previousValidCount < 0) {
             return Decision(false, "Invalid source state; update was rejected.")
         }
@@ -21,11 +25,13 @@ object SourceUpdatePolicy {
                 reason = "No usable proxy nodes were extracted; the previous working configuration was preserved."
             )
         }
-        report.anomalyWarning?.let { warning ->
-            return Decision(
-                accepted = false,
-                reason = "Update requires review: $warning The previous working configuration was preserved."
-            )
+        if (!allowAnomalyOverride) {
+            report.anomalyWarning?.let { warning ->
+                return Decision(
+                    accepted = false,
+                    reason = "Update requires review: $warning The previous working configuration was preserved."
+                )
+            }
         }
         return Decision(accepted = true)
     }
