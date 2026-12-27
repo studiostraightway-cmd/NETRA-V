@@ -243,39 +243,56 @@ fun SourcesScreen(
                     color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.62f),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Row(
+                    Column(
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(
-                                Icons.Rounded.AddLink,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.padding(12.dp).size(24.dp)
-                            )
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                            ) {
+                                Icon(
+                                    Icons.Rounded.AddLink,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(12.dp).size(24.dp)
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = if (strings.isRtl) "منبع جدید اضافه کنید" else "Add a new source",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                                Text(
+                                    text = if (strings.isRtl) "افزودن لینک یا ورود از روش‌های دیگر" else "Add a link or import from another source",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.92f)
+                                )
+                            }
                         }
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                text = if (strings.isRtl) "منبع جدید اضافه کنید" else "Add a new source",
-                                style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer
-                            )
-                            Text(
-                                text = if (strings.isRtl) "لینک، متن یا فایل؛ روش ورود را انتخاب کنید." else "Use a link, pasted text, or a local file.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.92f)
-                            )
-                        }
-                        Button(
-                            onClick = { showAddMenu = true },
-                            modifier = Modifier.testTag("sources_add_fab")
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Text(if (strings.isRtl) "افزودن" else "Add")
+                            Button(
+                                onClick = { showAddDialog = true },
+                                modifier = Modifier.weight(1f).testTag("add_url_source_button")
+                            ) {
+                                Icon(Icons.Rounded.AddLink, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.size(6.dp))
+                                Text(strings.addUrlSource, maxLines = 1)
+                            }
+                            TextButton(
+                                onClick = { showAddMenu = true },
+                                modifier = Modifier.weight(1f).testTag("sources_add_fab")
+                            ) {
+                                Text(if (strings.isRtl) "روش‌های دیگر" else "Other methods", maxLines = 1)
+                            }
                         }
                     }
                 }
