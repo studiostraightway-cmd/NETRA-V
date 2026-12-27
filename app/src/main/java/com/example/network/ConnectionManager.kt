@@ -61,6 +61,7 @@ class ConnectionManager(
     private val configRepository: ConfigRepository,
     private val historyRepository: HistoryRepository,
     private val networkMonitor: NetworkMonitor,
+    private val healthChecker: HealthChecker,
     private val scope: CoroutineScope
 ) {
     private val mutex = Mutex()
@@ -72,6 +73,101 @@ class ConnectionManager(
 
     private val _state = MutableStateFlow(ConnectionUiState())
     val state: StateFlow<ConnectionUiState> = _state.asStateFlow()
+
+    /**
+     * Smart auto-connect uses fresh measurements when possible. If none are available,
+     * it probes a bounded candidate set (not the whole subscription list), persists the
+     * real measurements, then ranks only servers that passed a live probe.
+     */
+    private suspend fun selectSmartServer(
+        allServers: List<ServerEntity>,
+        settings: AppSettingsEntity,
+        isRecovery: Boolean
+    ): ServerEntity? {
+        val now = System.currentTimeMillis()
+        val weights = SmartSelector.Weights.fromSettings(settings)
+        val freshnessMs = settings.testIntervalMinutes.coerceIn(1, 60) * 60_000L
+
+        val cached = SmartSelector.selectFreshBest(
+            servers = allServers,
+            weights = weights,
+            freshnessWindowMs = freshnessMs,
+            currentServerId = settings.selectedServerId,
+            nowMs = now
+        )
+        if (cached != null) {
+            configRepository.updateServerHealth(cached.server)
+            return cached.server
+        }
+
+        val candidates = SmartSelector.probeCandidates(
+            servers = allServers,
+            currentServerId = settings.selectedServerId,
+            limit = MAX_AUTO_PROBE_CANDIDATES,
+            nowMs = now
+        )
+        if (candidates.isEmpty()) return null
+
+        _state.value = _state.value.copy(
+            phase = if (isRecovery) ConnectionPhase.RECOVERING else ConnectionPhase.CONNECTING,
+            statusMessage = if (settings.languageCode.equals("fa", true)) {
+                "در حال بررسی سریع سلامت سرورها…"
+            } else {
+                "Checking server health before automatic connection…"
+            }
+        )
+
+        val measurements = healthChecker.probeBatch(
+            servers = candidates,
+            maxConcurrency = AUTO_PROBE_CONCURRENCY,
+            samples = AUTO_PROBE_SAMPLES,
+            timeoutMs = AUTO_PROBE_TIMEOUT_MS
+        )
+
+        val refreshed = candidates.mapNotNull { server ->
+            val measurement = measurements[server.id] ?: return@mapNotNull null
+            val failures = if (measurement.status == "UNREACHABLE") {
+                server.consecutiveFailures + 1
+            } else {
+                0
+            }
+            val updated = server.copy(
+                healthStatus = measurement.status,
+                latencyMs = measurement.latencyMs,
+                jitterMs = measurement.jitterMs,
+                packetLossPct = measurement.packetLossPct,
+                dnsMs = measurement.dnsMs,
+                stabilityScore = measurement.stabilityScore,
+                successRate = measurement.successRate,
+                lastTestedAt = System.currentTimeMillis(),
+                consecutiveFailures = failures,
+                cooldownUntil = if (failures > 0) {
+                    SmartSelector.cooldownForFailures(failures)
+                } else {
+                    0L
+                }
+            )
+            val scored = SmartSelector.scoreServer(updated, weights)
+            updated.copy(
+                compositeScore = scored.score,
+                selectionRationale = scored.rationale
+            ).also { configRepository.updateServerHealth(it) }
+        }
+
+        return SmartSelector.selectBest(
+            servers = refreshed,
+            weights = weights,
+            currentServerId = settings.selectedServerId,
+            nowMs = System.currentTimeMillis()
+        )?.server
+    }
+
+    private companion object {
+        const val MAX_AUTO_PROBE_CANDIDATES = 8
+        const val AUTO_PROBE_CONCURRENCY = 4
+        const val AUTO_PROBE_SAMPLES = 2
+        const val AUTO_PROBE_TIMEOUT_MS = 1_500
+    }
 
     fun startNetworkObserver(settingsProvider: () -> AppSettingsEntity) {
         networkMonitor.start { prev, curr ->
@@ -107,13 +203,10 @@ class ConnectionManager(
         val chosen = if (requestedServer != null) {
             requestedServer
         } else if (settings.smartSelection) {
-            SmartSelector.selectBest(
-                servers = allServers,
-                weights = SmartSelector.Weights.fromSettings(settings),
-                currentServerId = settings.selectedServerId
-            )?.server ?: allServers.firstOrNull { it.isValid && it.healthStatus != "UNREACHABLE" }
+            selectSmartServer(allServers, settings, isRecovery)
         } else {
-            allServers.firstOrNull { it.id == settings.selectedServerId } ?: allServers.firstOrNull { it.isValid }
+            allServers.firstOrNull { it.id == settings.selectedServerId && it.isValid }
+                ?: allServers.firstOrNull { it.isValid }
         }
 
         val ksConfig = KillSwitchConfig(
@@ -125,7 +218,13 @@ class ConnectionManager(
         )
 
         if (chosen == null) {
-            val msg = if (isFa) {
+            val msg = if (settings.smartSelection) {
+                if (isFa) {
+                    "هیچ سروری از بررسی سلامت عبور نکرد. NETRA حداکثر ۸ گزینه را آزمایش کرد؛ منابع را به‌روزرسانی کنید یا بعداً دوباره تلاش نمایید."
+                } else {
+                    "No server passed the live health check. NETRA tested up to 8 candidates; refresh Sources or retry later."
+                }
+            } else if (isFa) {
                 "هیچ سرور معتبری انتخاب نشده است. ابتدا در بخش «منابع» اشتراک‌ها را به‌روزرسانی کنید یا از «سرورها» یک نود انتخاب نمایید."
             } else {
                 "No valid server available. Refresh your Sources or select a node in Servers first."
