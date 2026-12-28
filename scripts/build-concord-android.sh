@@ -56,9 +56,11 @@ echo "==> Build Concord core for armeabi-v7a and arm64-v8a"
     --platform "$ANDROID_API" -o "$ROOT/native-libs" build --release -p concord-android
 )
 
-for entry in "armeabi-v7a:armv7-linux-androideabi" "arm64-v8a:aarch64-linux-android"; do
+for entry in "armeabi-v7a:armv7-linux-androideabi:arm-linux-androideabi" "arm64-v8a:aarch64-linux-android:aarch64-linux-android"; do
   abi="${entry%%:*}"
-  triple="${entry##*:}"
+  rest="${entry#*:}"
+  triple="${rest%%:*}"
+  ndk_lib_triple="${rest##*:}"
   [[ -s "$ROOT/native-libs/$abi/libconcord.so" ]] || {
     echo "Missing libconcord.so for $abi" >&2; exit 4;
   }
@@ -69,7 +71,7 @@ for entry in "armeabi-v7a:armv7-linux-androideabi" "arm64-v8a:aarch64-linux-andr
   # Android does not provide libc++_shared.so as a system library: it must be
   # packaged for every ABI that uses it, otherwise loading libcore_jni.so fails.
   CXX_RUNTIME_SOURCE="$(find "$NDK/toolchains/llvm/prebuilt" -type f \
-    -path "*/sysroot/usr/lib/$triple/libc++_shared.so" -print -quit)"
+    -path "*/sysroot/usr/lib/$ndk_lib_triple/libc++_shared.so" -print -quit)"
   [[ -n "$CXX_RUNTIME_SOURCE" && -s "$CXX_RUNTIME_SOURCE" ]] || {
     echo "Missing NDK libc++_shared.so for $abi ($triple)" >&2; exit 5;
   }
