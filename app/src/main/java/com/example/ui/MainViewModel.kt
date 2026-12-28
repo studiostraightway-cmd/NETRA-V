@@ -26,6 +26,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 
 enum class AppDestination {
@@ -260,7 +261,7 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
             try {
                 val list = container.configRepository.getAllServers()
                 if (list.isEmpty()) {
-                    postMessage(if (settings.value.let { true }) "هیچ سروری برای آزمایش وجود ندارد." else "No servers to probe.")
+                    postMessage("هیچ سروری برای آزمایش وجود ندارد.")
                     return@launch
                 }
                 val weights = SmartSelector.Weights.fromSettings(container.settingsRepository.get())
