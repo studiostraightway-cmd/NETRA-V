@@ -99,7 +99,7 @@ object ClashRuntimeConfigBuilder {
                     result.put("reality-opts", reality)
                 }
                 if (applyTransport(result, query["type"] ?: query["net"] ?: "tcp",
-                        (query["serviceName"] ?: query["path"]).orEmpty(), query["host"].orEmpty()) != null) return null
+                        (query["servicename"] ?: query["path"]).orEmpty(), query["host"].orEmpty()) != null) return null
                 result
             }
             "trojan" -> {
