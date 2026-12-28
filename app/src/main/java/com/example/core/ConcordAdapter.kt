@@ -161,13 +161,16 @@ class ConcordAdapter(private val workDir: File) : CoreInterface {
                 15_000L
             )
 
-            // A successful engine start is not proof that the selected proxy can carry traffic.
-            // Require an actual HTTPS request through Concord before installing the system tunnel.
+            // A preflight URL is only a diagnostic, never a hard gate for VPN startup.
+            // Some networks block Google/Cloudflare probe hosts even when the selected node
+            // can carry the user's actual traffic. Refusing to install TUN here made the app
+            // report "not connected" before Android routing was ever activated.
             val reachability = testSelectedProxy(core, request.nodeName)
-            if (!reachability.first) {
-                throw IOException("Selected proxy failed end-to-end HTTPS reachability: ${reachability.second}")
+            if (reachability.first) {
+                log("INFO", "Selected proxy preflight passed via ${reachability.second}")
+            } else {
+                log("WARN", "Selected proxy preflight was inconclusive; continuing with TUN startup: ${reachability.second}")
             }
-            log("INFO", "Selected proxy passed HTTPS reachability via ${reachability.second}")
 
             // The VPN service created a detached duplicate; transfer its ownership to Concord once.
             detachedFd = YaldaVpnService.consumePendingNativeTunFd(request.tunFd)
