@@ -3,6 +3,7 @@ package com.example.subscriptions
 import com.example.configuration.ConfigRepository
 import com.example.configuration.ParseReport
 import com.example.storage.SourceEntity
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -41,13 +42,16 @@ class SourceManager(
                     SourceSyncResult(
                         sourceId = source.id,
                         sourceName = source.name,
-                        success = report.validNodes.isNotEmpty() || report.duplicateCount > 0,
+                        success = report.anomalyWarning == null &&
+                            (report.validNodes.isNotEmpty() || report.duplicateCount > 0),
                         report = report,
-                        error = if (report.validNodes.isEmpty() && report.duplicateCount == 0) {
+                        error = report.anomalyWarning ?: if (report.validNodes.isEmpty() && report.duplicateCount == 0) {
                             report.invalidEntries.firstOrNull() ?: "No valid nodes extracted"
                         } else null
                     )
-                } catch (t: Throwable) {
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (t: Exception) {
                     val msg = t.message ?: "Processing error"
                     configRepository.recordSourceError(source.id, msg)
                     SourceSyncResult(source.id, source.name, false, error = msg)
@@ -68,7 +72,9 @@ class SourceManager(
                 semaphore.withPermit {
                     try {
                         refreshSource(source)
-                    } catch (t: Throwable) {
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (t: Exception) {
                         val msg = t.message ?: "Unexpected failure"
                         configRepository.recordSourceError(source.id, msg)
                         SourceSyncResult(source.id, source.name, false, error = msg)
@@ -96,13 +102,16 @@ class SourceManager(
             SourceSyncResult(
                 sourceId = sourceId,
                 sourceName = name,
-                success = report.validNodes.isNotEmpty() || report.duplicateCount > 0,
+                success = report.anomalyWarning == null &&
+                    (report.validNodes.isNotEmpty() || report.duplicateCount > 0),
                 report = report,
-                error = if (report.validNodes.isEmpty() && report.duplicateCount == 0) {
+                error = report.anomalyWarning ?: if (report.validNodes.isEmpty() && report.duplicateCount == 0) {
                     report.invalidEntries.firstOrNull() ?: "No valid nodes found"
                 } else null
             )
-        } catch (t: Throwable) {
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (t: Exception) {
             val msg = t.message ?: "Import failed"
             configRepository.recordSourceError(sourceId, msg)
             SourceSyncResult(sourceId, name, false, error = msg)

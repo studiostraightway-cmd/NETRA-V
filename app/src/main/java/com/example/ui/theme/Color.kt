@@ -92,3 +92,12 @@ val YaldaEmeraldContainerLight = NetraEmeraldContainerLight
 val YaldaEmeraldOnContainerLight = NetraEmeraldOnContainerLight
 val YaldaTextPrimaryLight = NetraTextPrimaryLight
 val YaldaTextSecondaryLight = NetraTextSecondaryLight
+
+
+// Theme preview swatches used by the appearance picker.
+val NetraThemeMidnightSwatch = Color(0xFF9B8AFB)
+val NetraThemeOceanSwatch = Color(0xFF38BDF8)
+val NetraThemeForestSwatch = Color(0xFF4ADE80)
+val NetraThemeGraphiteSwatch = Color(0xFFCBD5E1)
+val NetraThemeLightSwatch = Color(0xFF4F46E5)
+val NetraThemeSystemSwatch = Color(0xFF64748B)

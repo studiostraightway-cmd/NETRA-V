@@ -1,53 +1,42 @@
 package com.example.core
 
-/**
- * JNI bridge contract for the native Rust Concord core (`libconcord.so`).
- * Safely detects whether the compiled native library is bundled in the APK.
- * Never fabricates native execution or pretends a tunnel is active when `libconcord.so` is absent.
- */
+import com.example.security.LogRedactor
+import com.yalda.vpn.Mobile
+
+/** Loads Concord's JNI bridge and preserves the actual linker failure for diagnostics. */
 object ConcordNativeBridge {
+    @Volatile private var loadFailureReason: String? = null
 
-    private const val LIB_NAME = "concord"
-
-    @Volatile
-    private var loadAttempted = false
-
-    @Volatile
-    private var isLoaded = false
-
-    @Volatile
-    private var loadFailureReason: String? = null
-
+    @Synchronized
     fun ensureLoaded(): Boolean {
-        if (loadAttempted) return isLoaded
-        synchronized(this) {
-            if (loadAttempted) return isLoaded
-            loadAttempted = true
-            try {
-                System.loadLibrary(LIB_NAME)
-                isLoaded = true
-                loadFailureReason = null
-            } catch (t: UnsatisfiedLinkError) {
-                isLoaded = false
-                loadFailureReason = "Native binary lib$LIB_NAME.so is not bundled in this build."
-            } catch (t: SecurityException) {
-                isLoaded = false
-                loadFailureReason = "Security policy blocked loading lib$LIB_NAME.so."
-            }
-            return isLoaded
+        return try {
+            // Accessing Mobile.loadError executes its static initializer and loads libcore_jni.so.
+            // Its linker may also need libconcord.so and the NDK libc++_shared.so dependency.
+            val failure = Mobile.loadError
+            loadFailureReason = failure?.takeIf { it.isNotBlank() }?.let { LogRedactor.redact(it) }
+            failure == null
+        } catch (t: Throwable) {
+            loadFailureReason = describeFailure(t)
+            false
         }
     }
 
     fun isNativeAvailable(): Boolean = ensureLoaded()
 
-    fun getLoadError(): String? = loadFailureReason
+    fun getLoadError(): String? =
+        loadFailureReason ?: runCatching { Mobile.loadError }
+            .getOrNull()
+            ?.takeIf { it.isNotBlank() }
+            ?.let { LogRedactor.redact(it) }
 
-    // External JNI entry points matching native Rust C-ABI exports (libconcord.so)
-    external fun nativeInit(workDir: String): Int
-    external fun nativeStart(configYaml: String, tunFd: Int): Int
-    external fun nativeStop(): Int
-    external fun nativeValidate(configYaml: String): String?
-    external fun nativeGetVersion(): String?
-    external fun nativeGetStatsJson(): String?
-    external fun nativeGetLogs(maxLines: Int): String?
+    private fun describeFailure(error: Throwable): String {
+        val chain = generateSequence(error) { it.cause }
+            .take(4)
+            .joinToString(" caused by ") { cause ->
+                val message = cause.message?.takeIf { it.isNotBlank() }
+                if (message == null) cause.javaClass.simpleName
+                else "${cause.javaClass.simpleName}: $message"
+            }
+        return LogRedactor.redact(chain.ifBlank { error.javaClass.simpleName })
+    }
 }
