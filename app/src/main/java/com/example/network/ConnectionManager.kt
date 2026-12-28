@@ -111,7 +111,15 @@ class ConnectionManager(
                 servers = allServers,
                 weights = SmartSelector.Weights.fromSettings(settings),
                 currentServerId = settings.selectedServerId
-            )?.server ?: allServers.firstOrNull { it.isValid && it.healthStatus != "UNREACHABLE" }
+            )?.server ?: allServers
+                .asSequence()
+                .filter { it.isValid && it.healthStatus != "UNREACHABLE" && it.cooldownUntil <= System.currentTimeMillis() }
+                .sortedWith(
+                    compareByDescending<ServerEntity> { it.isLastSuccessful }
+                        .thenByDescending { it.lastTestedAt }
+                        .thenBy { it.latencyMs ?: Int.MAX_VALUE }
+                )
+                .firstOrNull()
         } else {
             allServers.firstOrNull { it.id == settings.selectedServerId } ?: allServers.firstOrNull { it.isValid }
         }
