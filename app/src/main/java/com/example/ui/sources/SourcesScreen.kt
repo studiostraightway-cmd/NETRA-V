@@ -916,7 +916,7 @@ private fun SourceMetric(
             Text(
                 text = value.toString(),
                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                color = accent
+                color = accent ?: MaterialTheme.colorScheme.primary
             )
             Text(
                 text = label,
