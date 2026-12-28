@@ -293,18 +293,38 @@ object ClashRuntimeConfigBuilder {
     }
 
     private fun buildYaml(raw: String, name: String, dns1: String, dns2: String, ipv6: Boolean, socks: Int, http: Int): Result {
-        val lines = raw.lines().toMutableList()
-        val first = lines.indexOfFirst { it.isNotBlank() }
+        var lines = raw.lines().toMutableList()
+        var first = lines.indexOfFirst { it.isNotBlank() }
         if (first < 0 || !lines[first].trimStart().startsWith("-")) {
             return Result.Failure("A complete single Clash YAML proxy record is required.")
         }
+
+        // Clash feeds commonly contain inline proxy maps. Expand their top-level fields first.
+        val firstText = lines[first].trim()
+        if (firstText.startsWith("- {") && firstText.endsWith("}")) {
+            val body = firstText.substringAfter("-").trim().removeSurrounding("{", "}")
+            val fields = splitInlineFields(body)
+            if (fields.isEmpty()) return Result.Failure("Inline Clash proxy record is malformed.")
+            lines = (lines.take(first) + listOf("- ${fields.first()}") +
+                fields.drop(1).map { "  $it" } + lines.drop(first + 1)).toMutableList()
+            first = lines.indexOfFirst { it.isNotBlank() }
+        }
+
         val entryIndent = lines[first].indexOfFirst { !it.isWhitespace() }.coerceAtLeast(0)
+        // The parser preserves source indentation after trimming the first line. Derive the
+        // actual root-field indentation rather than assuming it is always two spaces.
+        val rootFieldIndent = lines.drop(first + 1)
+            .filter { it.isNotBlank() && !it.trimStart().startsWith("#") }
+            .map { it.indexOfFirst { ch -> !ch.isWhitespace() }.coerceAtLeast(0) }
+            .filter { it > entryIndent }
+            .minOrNull() ?: (entryIndent + 2)
+
         fun rootKey(line: String): String? {
             val trimmed = line.trim()
             val indent = line.indexOfFirst { !it.isWhitespace() }.coerceAtLeast(0)
             val value = when {
                 indent == entryIndent && trimmed.startsWith("-") -> trimmed.removePrefix("-").trim()
-                indent == entryIndent + 2 -> trimmed
+                indent == rootFieldIndent -> trimmed
                 else -> return null
             }
             return value.substringBefore(':').trim().lowercase()
@@ -320,7 +340,17 @@ object ClashRuntimeConfigBuilder {
         val nameIndex = lines.indexOfFirst { rootKey(it) == "name" }
         val prefix = lines[nameIndex].substringBefore("name:") + "name: "
         lines[nameIndex] = prefix + quote(name)
-        val proxyBlock = lines.joinToString("\n") { "  $it" }
+
+        // Normalize the proxy item and root fields while preserving nested option indentation.
+        val indentShift = (rootFieldIndent - entryIndent - 2).coerceAtLeast(0)
+        val normalizedLines = lines.map { line ->
+            if (line.isBlank()) line
+            else {
+                val indent = line.indexOfFirst { !it.isWhitespace() }.coerceAtLeast(0)
+                line.drop(indentShift.coerceAtMost(indent))
+            }
+        }
+        val proxyBlock = normalizedLines.joinToString("\n") { "  $it" }
         val bool = if (ipv6) "true" else "false"
         val profile = buildString {
             appendLine("mixed-port: 0")
@@ -350,6 +380,39 @@ object ClashRuntimeConfigBuilder {
             appendLine("  - ${quote("MATCH,$GROUP")}")
         }
         return Result.Success(profile)
+    }
+
+    private fun splitInlineFields(input: String): List<String> {
+        val fields = mutableListOf<String>()
+        val current = StringBuilder()
+        var singleQuoted = false
+        var doubleQuoted = false
+        var depth = 0
+        var escaped = false
+        for (ch in input) {
+            if (escaped) {
+                current.append(ch)
+                escaped = false
+                continue
+            }
+            if (ch == '\\' && doubleQuoted) {
+                current.append(ch)
+                escaped = true
+                continue
+            }
+            when (ch) {
+                '\'' -> if (!doubleQuoted) singleQuoted = !singleQuoted
+                '"' -> if (!singleQuoted) doubleQuoted = !doubleQuoted
+                '{', '[' -> if (!singleQuoted && !doubleQuoted) depth++
+                '}', ']' -> if (!singleQuoted && !doubleQuoted && depth > 0) depth--
+            }
+            if (ch == ',' && !singleQuoted && !doubleQuoted && depth == 0) {
+                if (current.isNotBlank()) fields += current.toString().trim()
+                current.clear()
+            } else current.append(ch)
+        }
+        if (current.isNotBlank()) fields += current.toString().trim()
+        return fields
     }
 
     private fun normalizeDns(raw: String): String? {
