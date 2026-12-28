@@ -24,6 +24,8 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 enum class AppDestination {
@@ -50,6 +52,8 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
     val connectionState: StateFlow<ConnectionUiState> = container.connectionManager.state
     val coreStatus: StateFlow<CoreStatus> = container.coreManager.status
     val networkState: StateFlow<NetworkSnapshot> = container.networkMonitor.state
+
+    private var probeJob: Job? = null
 
     private val _isProbing = MutableStateFlow(false)
     val isProbing: StateFlow<Boolean> = _isProbing.asStateFlow()
@@ -237,66 +241,80 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     fun runSmartSelection() {
-        viewModelScope.launch {
-            val st = container.settingsRepository.get()
-            val all = container.configRepository.getAllServers()
-            val best = SmartSelector.selectBest(
-                servers = all,
-                weights = SmartSelector.Weights.fromSettings(st),
-                currentServerId = st.selectedServerId
-            )
-            if (best != null) {
-                container.configRepository.updateServerHealth(best.server)
-                container.settingsRepository.update { it.copy(selectedServerId = best.server.id) }
-                postMessage("Smart Pick: ${best.server.name} (${best.rationale})")
-            } else {
-                postMessage("No probed reachable servers yet. Tap Probe All first.")
-            }
-        }
+        // Smart selection must probe the current list first; stale/unknown ping values are never ranked.
+        if (_isProbing.value) return
+        probeAllServers(selectBestAfter = true)
     }
 
-    fun probeAllServers() {
+    fun probeAllServers() = probeAllServers(selectBestAfter = false)
+
+    fun cancelProbeAllServers() {
+        probeJob?.cancel()
+    }
+
+    private fun probeAllServers(selectBestAfter: Boolean) {
         if (_isProbing.value) return
-        viewModelScope.launch {
+        probeJob = viewModelScope.launch {
             _isProbing.value = true
-            val list = container.configRepository.getAllServers()
-            if (list.isEmpty()) {
-                _isProbing.value = false
-                postMessage("No servers to probe.")
-                return@launch
-            }
-            val weights = SmartSelector.Weights.fromSettings(container.settingsRepository.get())
-            val results = container.healthChecker.probeBatch(list) { done, total ->
-                _probeProgress.value = done to total
-            }
-            for (server in list) {
-                val m = results[server.id] ?: continue
-                val fails = if (m.status == "UNREACHABLE") server.consecutiveFailures + 1 else 0
-                val updatedBase = server.copy(
-                    healthStatus = m.status,
-                    latencyMs = m.latencyMs,
-                    jitterMs = m.jitterMs,
-                    packetLossPct = m.packetLossPct,
-                    dnsMs = m.dnsMs,
-                    stabilityScore = m.stabilityScore,
-                    successRate = m.successRate,
-                    lastTestedAt = System.currentTimeMillis(),
-                    consecutiveFailures = fails,
-                    cooldownUntil = if (fails > 0) SmartSelector.cooldownForFailures(fails) else 0L
-                )
-                val scored = SmartSelector.scoreServer(updatedBase, weights)
-                container.configRepository.updateServerHealth(
-                    updatedBase.copy(
-                        compositeScore = scored.score,
-                        selectionRationale = scored.rationale
+            var cancelled = false
+            try {
+                val list = container.configRepository.getAllServers()
+                if (list.isEmpty()) {
+                    postMessage(if (settings.value.let { true }) "هیچ سروری برای آزمایش وجود ندارد." else "No servers to probe.")
+                    return@launch
+                }
+                val weights = SmartSelector.Weights.fromSettings(container.settingsRepository.get())
+                val results = container.healthChecker.probeBatch(list) { done, total ->
+                    _probeProgress.value = done to total
+                }
+                for (server in list) {
+                    kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                    val m = results[server.id] ?: continue
+                    val fails = if (m.status == "UNREACHABLE") server.consecutiveFailures + 1 else 0
+                    val updatedBase = server.copy(
+                        healthStatus = m.status,
+                        latencyMs = m.latencyMs,
+                        jitterMs = m.jitterMs,
+                        packetLossPct = m.packetLossPct,
+                        dnsMs = m.dnsMs,
+                        stabilityScore = m.stabilityScore,
+                        successRate = m.successRate,
+                        lastTestedAt = System.currentTimeMillis(),
+                        consecutiveFailures = fails,
+                        cooldownUntil = if (fails > 0) SmartSelector.cooldownForFailures(fails) else 0L
                     )
-                )
+                    val scored = SmartSelector.scoreServer(updatedBase, weights)
+                    container.configRepository.updateServerHealth(
+                        updatedBase.copy(compositeScore = scored.score, selectionRationale = scored.rationale)
+                    )
+                }
+                val healthyCount = results.values.count { it.status == "HEALTHY" }
+                val unknownCount = results.values.count { it.status == "UNKNOWN" }
+                if (selectBestAfter) {
+                    val latest = container.configRepository.getAllServers()
+                    val st = container.settingsRepository.get()
+                    val best = SmartSelector.selectBest(latest, weights, currentServerId = st.selectedServerId)
+                    if (best != null) {
+                        container.configRepository.updateServerHealth(best.server)
+                        container.settingsRepository.update { it.copy(selectedServerId = best.server.id) }
+                        postMessage("انتخاب هوشمند: ${best.server.name} • ${best.server.latencyMs ?: "—"} ms")
+                    } else {
+                        postMessage("سرور سالم و قابل‌رتبه‌بندی پیدا نشد.")
+                    }
+                } else {
+                    postMessage("آزمایش پایان یافت: $healthyCount سالم، $unknownCount نامشخص از ${list.size} سرور.")
+                }
+            } catch (cancel: CancellationException) {
+                cancelled = true
+                throw cancel
+            } catch (t: Throwable) {
+                postMessage("خطا در آزمایش سرورها: ${t.message ?: t.javaClass.simpleName}")
+            } finally {
+                _probeProgress.value = null
+                _isProbing.value = false
+                probeJob = null
+                if (cancelled) postMessage("آزمایش سرورها متوقف شد.")
             }
-            _probeProgress.value = null
-            _isProbing.value = false
-            val healthyCount = results.values.count { it.status == "HEALTHY" }
-            val unknownCount = results.values.count { it.status == "UNKNOWN" }
-            postMessage("Probe finished: $healthyCount healthy, $unknownCount unknown (of ${list.size})")
         }
     }
 
