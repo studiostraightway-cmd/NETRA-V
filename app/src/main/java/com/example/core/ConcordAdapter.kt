@@ -161,6 +161,14 @@ class ConcordAdapter(private val workDir: File) : CoreInterface {
                 15_000L
             )
 
+            // A successful engine start is not proof that the selected proxy can carry traffic.
+            // Require an actual HTTPS request through Concord before installing the system tunnel.
+            val reachability = testSelectedProxy(core, request.nodeName)
+            if (!reachability.first) {
+                throw IOException("Selected proxy failed end-to-end HTTPS reachability: ${reachability.second}")
+            }
+            log("INFO", "Selected proxy passed HTTPS reachability via ${reachability.second}")
+
             // The VPN service created a detached duplicate; transfer its ownership to Concord once.
             detachedFd = YaldaVpnService.consumePendingNativeTunFd(request.tunFd)
             if (detachedFd < 0) throw IOException("Android TUN descriptor was already consumed or service ended")
@@ -187,7 +195,7 @@ class ConcordAdapter(private val workDir: File) : CoreInterface {
             }
             val tunParams = JSONObject()
                 .put("source", JSONObject().put("kind", "inherited").put("handle", tunHandle))
-                .put("mtu", 1500)
+                .put("mtu", 1400)
                 .put("address", addresses)
                 .put("dns", JSONArray().put(tunDns))
             core.call("tun.start", tunParams, 60_000L)
@@ -217,6 +225,34 @@ class ConcordAdapter(private val workDir: File) : CoreInterface {
             trafficJson = "{}"
         }
         getStatus()
+    }
+
+    private suspend fun testSelectedProxy(core: ConcordSession, nodeName: String): Pair<Boolean, String> {
+        val targets = listOf(
+            "https://www.gstatic.com/generate_204",
+            "https://cp.cloudflare.com/generate_204",
+            "https://www.google.com/generate_204"
+        )
+        val failures = mutableListOf<String>()
+        for (url in targets) {
+            try {
+                val result = core.call(
+                    "delay.test",
+                    JSONObject()
+                        .put("proxy", nodeName)
+                        .put("url", url)
+                        .put("expected", "204")
+                        .put("timeout", 8_000),
+                    12_000L
+                )
+                val delayMs = result.optInt("value", -2)
+                if (delayMs > 0) return true to url
+                failures += "${url.substringAfter("://").substringBefore('/')} (${delayMs})"
+            } catch (t: Throwable) {
+                failures += "${url.substringAfter("://").substringBefore('/')} (${t.javaClass.simpleName})"
+            }
+        }
+        return false to failures.joinToString(", ").ifBlank { "no HTTPS probe completed" }
     }
 
     private fun startTrafficWatch(core: ConcordSession) {
