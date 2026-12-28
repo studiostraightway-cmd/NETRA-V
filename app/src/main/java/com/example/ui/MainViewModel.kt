@@ -117,7 +117,7 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
             val added = container.configRepository.restoreDefaultSources()
             postMessage(
                 if (added > 0) "$added preset source(s) added"
-                else "All 12 preset sources are already configured"
+                else "All ${com.example.subscriptions.DefaultSources.presets.size} preset sources are already configured"
             )
             refreshSecurityAudit()
         }
