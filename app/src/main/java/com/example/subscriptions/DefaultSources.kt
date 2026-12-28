@@ -8,6 +8,7 @@ object DefaultSources {
     data class PresetSource(val name: String, val description: String, val url: String, val category: String)
 
     val presets: List<PresetSource> = listOf(
+        PresetSource("NodesRadar Verified Clash", "500 recommended nodes; independently tested every 6 hours from Germany and Singapore. Results vary by user network.", "https://radarhub.top/clash.yaml", "CLASH_YAML"),
         PresetSource("Zhuhaiuk Free Nodes", "Clash YAML community feed", "https://raw.githubusercontent.com/zhuhaiuk/free-nodes/main/clash_config.yaml", "CLASH_YAML"),
         PresetSource("Lemonnova Clash Nodes", "Clash YAML community feed", "https://raw.githubusercontent.com/lemonnova/free-clash-nodes/main/clash.yaml", "CLASH_YAML"),
         PresetSource("Passionsu Free Nodes", "Multi-region Clash YAML feed", "https://raw.githubusercontent.com/passionsu-su/free-nodes/main/clash/cn.yaml", "CLASH_YAML"),
