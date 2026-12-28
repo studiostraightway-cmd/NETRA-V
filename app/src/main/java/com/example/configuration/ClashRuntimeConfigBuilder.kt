@@ -99,7 +99,7 @@ object ClashRuntimeConfigBuilder {
                     result.put("reality-opts", reality)
                 }
                 if (applyTransport(result, query["type"] ?: query["net"] ?: "tcp",
-                        query["path"].orEmpty(), query["host"].orEmpty()) != null) return null
+                        (query["serviceName"] ?: query["path"]).orEmpty(), query["host"].orEmpty()) != null) return null
                 result
             }
             "trojan" -> {
@@ -182,8 +182,8 @@ object ClashRuntimeConfigBuilder {
         val compact = raw.replace("\n", "").replace("\r", "").replace(" ", "")
         if (compact.isBlank()) return null
         val padded = compact + "=".repeat((4 - compact.length % 4) % 4)
-        val decoded = runCatching { java.util.Base64.getDecoder().decode(padded) }.getOrNull()
-            ?: runCatching { java.util.Base64.getUrlDecoder().decode(padded) }.getOrNull()
+        val decoded = runCatching { android.util.Base64.decode(padded, android.util.Base64.DEFAULT) }.getOrNull()
+            ?: runCatching { android.util.Base64.decode(padded, android.util.Base64.URL_SAFE) }.getOrNull()
             ?: return null
         return runCatching { String(decoded, Charsets.UTF_8) }.getOrNull()
     }
