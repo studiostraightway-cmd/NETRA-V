@@ -154,7 +154,7 @@ class YaldaVpnService : VpnService() {
             teardownTun()
             val builder = Builder()
                 .setSession("NETRA VPN - $nodeName")
-                .setMtu(1500)
+                .setMtu(1400)
                 .addAddress("10.88.0.2", 30)
                 .addRoute("0.0.0.0", 0)
                 .setBlocking(false)
