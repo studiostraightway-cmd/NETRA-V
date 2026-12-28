@@ -1,0 +1,149 @@
+package com.example.configuration
+
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.util.Base64
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
+class ClashRuntimeConfigBuilderTest {
+
+    private fun build(raw: String): ClashRuntimeConfigBuilder.Result =
+        ClashRuntimeConfigBuilder.build(
+            rawProxyBlock = raw,
+            nodeName = "NETRA Test Node",
+            dnsPrimary = "1.1.1.1",
+            dnsSecondary = "8.8.8.8",
+            ipv6Enabled = false
+        )
+
+    private fun proxy(result: ClashRuntimeConfigBuilder.Result): JSONObject {
+        assertTrue("Expected a converted profile, got $result", result is ClashRuntimeConfigBuilder.Result.Success)
+        val profile = JSONObject((result as ClashRuntimeConfigBuilder.Result.Success).profileYaml)
+        return profile.getJSONArray("proxies").getJSONObject(0)
+    }
+
+    @Test
+    fun convertsVlessRealityGrpcUriWithoutDroppingTransportParameters() {
+        val uri = "vless://123e4567-e89b-12d3-a456-426614174000@node.example:443" +
+            "?encryption=none&security=reality&sni=cdn.example&fp=chrome&pbk=public-key&sid=1234" +
+            "&type=grpc&serviceName=netra-rpc#DE%20Reality"
+
+        val proxy = proxy(build(uri))
+        assertEquals("vless", proxy.getString("type"))
+        assertEquals("node.example", proxy.getString("server"))
+        assertEquals("123e4567-e89b-12d3-a456-426614174000", proxy.getString("uuid"))
+        assertEquals(true, proxy.getBoolean("tls"))
+        assertEquals("cdn.example", proxy.getString("servername"))
+        assertEquals("public-key", proxy.getJSONObject("reality-opts").getString("public-key"))
+        assertEquals("1234", proxy.getJSONObject("reality-opts").getString("short-id"))
+        assertEquals("netra-rpc", proxy.getJSONObject("grpc-opts").getString("grpc-service-name"))
+    }
+
+    @Test
+    fun convertsBase64VmessWebSocketUri() {
+        val vmess = JSONObject()
+            .put("add", "vmess.example")
+            .put("port", "443")
+            .put("id", "123e4567-e89b-12d3-a456-426614174000")
+            .put("aid", "0")
+            .put("scy", "auto")
+            .put("net", "ws")
+            .put("tls", "tls")
+            .put("sni", "sni.example")
+            .put("host", "cdn.example")
+            .put("path", "/edge")
+        val encoded = Base64.getEncoder().encodeToString(vmess.toString().toByteArray(Charsets.UTF_8))
+
+        val proxy = proxy(build("vmess://$encoded"))
+        assertEquals("vmess", proxy.getString("type"))
+        assertEquals("vmess.example", proxy.getString("server"))
+        assertEquals(true, proxy.getBoolean("tls"))
+        assertEquals("/edge", proxy.getJSONObject("ws-opts").getString("path"))
+        assertEquals("cdn.example", proxy.getJSONObject("ws-opts").getJSONObject("headers").getString("Host"))
+    }
+
+    @Test
+    fun convertsSingBoxVlessRealityGrpcOutbound() {
+        val raw = """
+            {
+              "type": "vless",
+              "tag": "VLESS Reality",
+              "server": "sg.example",
+              "server_port": 443,
+              "uuid": "123e4567-e89b-12d3-a456-426614174000",
+              "flow": "xtls-rprx-vision",
+              "tls": {
+                "enabled": true,
+                "server_name": "sni.example",
+                "utls": {"enabled": true, "fingerprint": "chrome"},
+                "reality": {"enabled": true, "public_key": "reality-public-key", "short_id": "beef"}
+              },
+              "transport": {"type": "grpc", "service_name": "netra"}
+            }
+        """.trimIndent()
+
+        val proxy = proxy(build(raw))
+        assertEquals("vless", proxy.getString("type"))
+        assertEquals(443, proxy.getInt("port"))
+        assertEquals("xtls-rprx-vision", proxy.getString("flow"))
+        assertEquals("chrome", proxy.getString("client-fingerprint"))
+        assertEquals("reality-public-key", proxy.getJSONObject("reality-opts").getString("public-key"))
+        assertEquals("netra", proxy.getJSONObject("grpc-opts").getString("grpc-service-name"))
+    }
+
+    @Test
+    fun rejectsUnsupportedUriTransportsInsteadOfSilentlyProducingBrokenNodes() {
+        val uri = "vless://123e4567-e89b-12d3-a456-426614174000@node.example:443?type=xhttp&security=tls"
+        val result = build(uri)
+        assertFalse(result is ClashRuntimeConfigBuilder.Result.Success)
+        assertNotNull((result as ClashRuntimeConfigBuilder.Result.Failure).reason)
+    }
+
+    @Test
+    fun convertsClashYamlRecordWithStandardFourSpaceIndentation() {
+        // This is the parser's stored form: first line is trimmed, later YAML lines
+        // retain their original four-space indentation.
+        val raw = "  - name: Original node\n" +
+            "    type: vless\n" +
+            "    server: edge.example\n" +
+            "    port: 443\n" +
+            "    uuid: 123e4567-e89b-12d3-a456-426614174000\n" +
+            "    tls: true\n" +
+            "    servername: sni.example\n" +
+            "    network: ws\n" +
+            "    ws-opts:\n" +
+            "      path: /tunnel\n" +
+            "      headers:\n" +
+            "        Host: cdn.example"
+
+        val result = build(raw)
+        assertTrue("Expected a converted YAML profile, got $result", result is ClashRuntimeConfigBuilder.Result.Success)
+        val yaml = (result as ClashRuntimeConfigBuilder.Result.Success).profileYaml
+        assertTrue(yaml.contains("  - name: \"NETRA Test Node\""))
+        assertTrue(yaml.contains("    type: vless"))
+        assertTrue(yaml.contains("    server: edge.example"))
+        assertTrue(yaml.contains("      path: /tunnel"))
+        assertTrue(yaml.contains("        Host: cdn.example"))
+    }
+
+    @Test
+    fun convertsInlineClashYamlProxyRecord() {
+        val raw = """- {name: "Original, node", type: trojan, server: edge.example, port: 443, password: secret, sni: edge.example}"""
+        val result = build(raw)
+        assertTrue("Expected a converted YAML profile, got $result", result is ClashRuntimeConfigBuilder.Result.Success)
+        val yaml = (result as ClashRuntimeConfigBuilder.Result.Success).profileYaml
+        assertTrue(yaml.contains("  - name: \"NETRA Test Node\""))
+        assertTrue(yaml.contains("    type: trojan"))
+        assertTrue(yaml.contains("    server: edge.example"))
+        assertTrue(yaml.contains("    password: secret"))
+    }
+
+}

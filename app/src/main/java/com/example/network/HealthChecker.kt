@@ -1,8 +1,10 @@
 package com.example.network
 
+import com.example.configuration.ConfigValidator
 import com.example.storage.ServerEntity
 import com.example.storage.ServerHealthDao
 import com.example.storage.ServerHealthEntity
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -67,8 +69,20 @@ class HealthChecker(
         }
 
         val results = mutableListOf<ProbeSample>()
+        val boundedTimeoutMs = timeoutMs.coerceIn(250, 10_000)
         repeat(samples.coerceIn(1, 5)) {
-            results.add(tcpProber(server.host, server.port, timeoutMs))
+            val sample = try {
+                tcpProber(server.host, server.port, boundedTimeoutMs)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                ProbeSample(
+                    success = false,
+                    rttMs = null,
+                    error = "${error.javaClass.simpleName}: ${error.message ?: "probe failed"}"
+                )
+            }
+            results.add(sample)
         }
 
         val successes = results.filter { it.success && it.rttMs != null }
@@ -87,9 +101,10 @@ class HealthChecker(
         val lastError = results.firstOrNull { !it.success }?.error
         val isDnsFailureOnly = lastError?.contains("UnknownHost", ignoreCase = true) == true ||
             lastError?.contains("DNS", ignoreCase = true) == true
+        val isEndpointPolicyRejection = lastError?.contains("Blocked non-public endpoint", ignoreCase = true) == true
 
         val status = when {
-            successes.isEmpty() && isDnsFailureOnly -> "UNKNOWN"
+            successes.isEmpty() && (isDnsFailureOnly || isEndpointPolicyRejection) -> "UNKNOWN"
             successes.isEmpty() -> "UNREACHABLE"
             lossPct >= 40f || (avgRtt != null && avgRtt > 650) || (jitter != null && jitter > 180) -> "DEGRADED"
             else -> "HEALTHY"
@@ -160,20 +175,38 @@ class HealthChecker(
     companion object {
         suspend fun realTcpProbe(host: String, port: Int, timeoutMs: Int): ProbeSample = withContext(Dispatchers.IO) {
             val dnsStart = System.nanoTime()
-            val resolved: InetAddress = try {
-                InetAddress.getByName(host)
-            } catch (t: Throwable) {
+            val resolvedAddresses: Array<InetAddress> = try {
+                InetAddress.getAllByName(host)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (t: Exception) {
                 return@withContext ProbeSample(false, null, null, "DNS/UnknownHost: ${t.message ?: host}")
             }
             val dnsMs = ((System.nanoTime() - dnsStart) / 1_000_000L).toInt().coerceAtLeast(1)
 
+            if (resolvedAddresses.isEmpty()) {
+                return@withContext ProbeSample(false, null, dnsMs, "DNS returned no endpoint addresses")
+            }
+            if (resolvedAddresses.any(ConfigValidator::isBlockedEndpointAddress)) {
+                return@withContext ProbeSample(
+                    success = false,
+                    rttMs = null,
+                    dnsMs = dnsMs,
+                    error = "Blocked non-public endpoint IP in DNS response"
+                )
+            }
+
+            // Connect to the exact address just checked; do not resolve the hostname again.
+            val resolved = resolvedAddresses.first()
             val socket = Socket()
             return@withContext try {
                 val start = System.nanoTime()
                 socket.connect(InetSocketAddress(resolved, port), timeoutMs)
                 val rttMs = ((System.nanoTime() - start) / 1_000_000L).toInt().coerceAtLeast(1)
                 ProbeSample(success = true, rttMs = rttMs, dnsMs = dnsMs)
-            } catch (t: Throwable) {
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (t: Exception) {
                 ProbeSample(success = false, rttMs = null, dnsMs = dnsMs, error = "${t.javaClass.simpleName}: ${t.message ?: "timeout"}")
             } finally {
                 runCatching { socket.close() }

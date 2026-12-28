@@ -6,10 +6,18 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
 import android.content.pm.ServiceInfo
 import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
+import com.yalda.vpn.PlatformHost
+import java.lang.ref.WeakReference
+import java.net.Inet6Address
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.URI
+import java.util.concurrent.ConcurrentHashMap
 import androidx.core.app.NotificationCompat
 import com.example.MainActivity
 import com.example.R
@@ -29,6 +37,38 @@ import kotlinx.coroutines.flow.asStateFlow
 class YaldaVpnService : VpnService() {
 
     private var tunInterface: ParcelFileDescriptor? = null
+    /** Detached duplicate transferred once to Concord using adoptFd(). */
+    private var pendingNativeTunFd: Int = -1
+    private val packageCache = ConcurrentHashMap<Int, String>()
+    private val platformHost = object : PlatformHost {
+        override fun protect(fd: Int): Boolean =
+            runCatching { this@YaldaVpnService.protect(fd) }.getOrDefault(false)
+
+        override fun resolveUid(protocol: Int, source: String, target: String): Int {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return -1
+            return try {
+                val manager = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+                val local = parseSocketAddress(source) ?: return -1
+                val remote = parseSocketAddress(target) ?: return -1
+                manager.getConnectionOwnerUid(protocol, local, remote)
+            } catch (_: Throwable) {
+                -1
+            }
+        }
+
+        override fun resolvePackage(uid: Int): String {
+            packageCache[uid]?.let { return it }
+            val name = runCatching { packageManager.getPackagesForUid(uid)?.firstOrNull().orEmpty() }
+                .getOrDefault("")
+            if (name.isNotEmpty()) packageCache[uid] = name
+            return name
+        }
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        synchronized(instanceLock) { activeInstance = WeakReference(this) }
+    }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         ensureNotificationChannel()
@@ -54,6 +94,27 @@ class YaldaVpnService : VpnService() {
                 )
                 establishTun("KillSwitch", "1.1.1.1", "BLOCK", "", true, isBlockMode = true)
             }
+            ACTION_ENGINE_CONNECTED -> {
+                val nodeName = intent?.getStringExtra(EXTRA_NODE_NAME) ?: "Selected node"
+                val current = _serviceState.value
+                if (tunInterface != null && current.isRunning && current.tunFd >= 0 && !current.killSwitchHoldMode) {
+                    _serviceState.value = current.copy(engineConnected = true, activeNodeName = nodeName, lastError = null)
+                    updateNotification("${getString(R.string.vpn_notification_connected)} ($nodeName)", showDisconnect = true)
+                } else {
+                    _serviceState.value = current.copy(
+                        engineConnected = false,
+                        lastError = "Native engine reported RUNNING without an active TUN interface."
+                    )
+                }
+            }
+            ACTION_REQUEST_DISCONNECT -> {
+                val handler = disconnectRequestHandler
+                if (handler != null) handler.invoke() else {
+                    teardownTun()
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    stopSelf()
+                }
+            }
             ACTION_DISCONNECT -> {
                 teardownTun()
                 stopForeground(STOP_FOREGROUND_REMOVE)
@@ -64,13 +125,20 @@ class YaldaVpnService : VpnService() {
     }
 
     override fun onRevoke() {
+        runCatching { disconnectRequestHandler?.invoke() }
         teardownTun()
-        _serviceState.value = TunnelServiceState(isRunning = false, lastError = "VPN permission revoked by system")
+        _serviceState.value = TunnelServiceState(
+            isRunning = false, tunFd = -1, engineConnected = false,
+            lastError = "VPN permission revoked by system"
+        )
         super.onRevoke()
     }
 
     override fun onDestroy() {
         teardownTun()
+        synchronized(instanceLock) {
+            if (activeInstance?.get() === this) activeInstance = null
+        }
         super.onDestroy()
     }
 
@@ -86,7 +154,7 @@ class YaldaVpnService : VpnService() {
             teardownTun()
             val builder = Builder()
                 .setSession("NETRA VPN - $nodeName")
-                .setMtu(1500)
+                .setMtu(1400)
                 .addAddress("10.88.0.2", 30)
                 .addRoute("0.0.0.0", 0)
                 .setBlocking(false)
@@ -99,17 +167,18 @@ class YaldaVpnService : VpnService() {
                 }
             }
 
-            // Force clean DNS IP into tunnel interface (extract IP if DoH URL was passed)
-            val resolvedDns = when {
-                dnsIp.contains("1.1.1.1") -> "1.1.1.1"
-                dnsIp.contains("8.8.8.8") -> "8.8.8.8"
-                dnsIp.contains("9.9.9.9") -> "9.9.9.9"
-                dnsIp.matches(Regex("""^\d{1,3}(\.\d{1,3}){3}$""")) -> dnsIp
-                else -> "1.1.1.1"
+            val resolvedDns = resolveAndroidDnsAddress(dnsIp)
+            if (resolvedDns == null) {
+                _serviceState.value = TunnelServiceState(
+                    isRunning = false, engineConnected = false,
+                    lastError = "Unsupported Android VPN DNS endpoint. Use a valid IP or supported DoH provider."
+                )
+                stopSelf()
+                return
             }
             builder.addDnsServer(resolvedDns)
 
-            // Exclude our own app so health checks / core outbound sockets never loop infinitely
+            // Exclude our own app so native core sockets cannot loop into the VPN.
             runCatching { builder.addDisallowedApplication(packageName) }
 
             if (!isBlockMode) {
@@ -120,21 +189,26 @@ class YaldaVpnService : VpnService() {
 
             val pfd = builder.establish()
             if (pfd != null) {
+                // Keep Android's descriptor and pass a duplicate to Concord; ownership is explicit.
+                val detachedNativeFd = ParcelFileDescriptor.dup(pfd.fileDescriptor).detachFd()
+                if (detachedNativeFd < 0) {
+                    pfd.close()
+                    throw IllegalStateException("Could not duplicate Android TUN descriptor")
+                }
                 tunInterface = pfd
+                pendingNativeTunFd = detachedNativeFd
                 _serviceState.value = TunnelServiceState(
                     isRunning = true,
-                    tunFd = pfd.fd,
+                    tunFd = detachedNativeFd,
+                    engineConnected = false,
                     killSwitchHoldMode = isBlockMode,
                     ipv6Routed = ipv6Policy.uppercase() in setOf("BLOCK", "TUNNEL"),
                     dnsServer = resolvedDns,
                     activeNodeName = if (isBlockMode) null else nodeName,
                     lastError = null
                 )
-                val statusText = if (isBlockMode) {
-                    getString(R.string.vpn_notification_killswitch)
-                } else {
-                    "${getString(R.string.vpn_notification_connected)} ($nodeName)"
-                }
+                val statusText = if (isBlockMode) getString(R.string.vpn_notification_killswitch)
+                    else getString(R.string.vpn_notification_connecting)
                 updateNotification(statusText, showDisconnect = true)
             } else {
                 _serviceState.value = TunnelServiceState(
@@ -152,10 +226,65 @@ class YaldaVpnService : VpnService() {
         }
     }
 
+    private fun resolveAndroidDnsAddress(endpoint: String): String? {
+        val value = endpoint.trim()
+        if (value.isEmpty()) return null
+        val ipv4 = value.split('.')
+        if (ipv4.size == 4 && ipv4.all { part ->
+                part.isNotEmpty() && part.all(Char::isDigit) && (part.toIntOrNull()?.let { it in 0..255 } == true)
+            }) return value
+        if (value.contains(':') && value.all { it.isDigit() || it in 'a'..'f' || it in 'A'..'F' || it == ':' || it == '.' }) {
+            return runCatching {
+                val address = InetAddress.getByName(value)
+                if (address is Inet6Address) address.hostAddress else null
+            }.getOrNull()
+        }
+        val uri = runCatching { URI(value) }.getOrNull() ?: return null
+        if (!uri.scheme.equals("https", true) || uri.host.isNullOrBlank() || uri.userInfo != null || uri.fragment != null) return null
+        return when (uri.host.lowercase()) {
+            "1.1.1.1", "one.one.one.one", "cloudflare-dns.com" -> "1.1.1.1"
+            "8.8.8.8", "dns.google" -> "8.8.8.8"
+            "9.9.9.9", "dns.quad9.net" -> "9.9.9.9"
+            else -> null
+        }
+    }
+
+    private fun parseSocketAddress(raw: String): InetSocketAddress? {
+        val text = raw.trim()
+        if (text.isEmpty()) return null
+        val host: String
+        val port: Int
+        if (text.startsWith("[")) {
+            val close = text.indexOf(']')
+            if (close <= 1 || close + 2 >= text.length || text[close + 1] != ':') return null
+            host = text.substring(1, close)
+            port = text.substring(close + 2).toIntOrNull() ?: return null
+        } else {
+            val colon = text.lastIndexOf(':')
+            if (colon <= 0 || colon == text.lastIndex) return null
+            host = text.substring(0, colon)
+            port = text.substring(colon + 1).toIntOrNull() ?: return null
+        }
+        if (port !in 1..65535) return null
+        return InetSocketAddress(InetAddress.getByName(host), port)
+    }
+
+    @Synchronized
     private fun teardownTun() {
+        val pending = pendingNativeTunFd
+        pendingNativeTunFd = -1
+        if (pending >= 0) runCatching { ParcelFileDescriptor.adoptFd(pending).close() }
         runCatching { tunInterface?.close() }
         tunInterface = null
-        _serviceState.value = TunnelServiceState(isRunning = false, tunFd = -1)
+        _serviceState.value = TunnelServiceState(isRunning = false, tunFd = -1, engineConnected = false)
+    }
+
+    @Synchronized
+    private fun consumePendingNativeTunFd(expectedFd: Int): Int {
+        if (expectedFd < 0 || expectedFd != pendingNativeTunFd) return -1
+        val result = pendingNativeTunFd
+        pendingNativeTunFd = -1
+        return result
     }
 
     private fun promoteForeground(text: String, showDisconnect: Boolean) {
@@ -189,7 +318,7 @@ class YaldaVpnService : VpnService() {
             .setPriority(NotificationCompat.PRIORITY_LOW)
 
         if (showDisconnect) {
-            val stopIntent = Intent(this, YaldaVpnService::class.java).apply { action = ACTION_DISCONNECT }
+            val stopIntent = Intent(this, YaldaVpnService::class.java).apply { action = ACTION_REQUEST_DISCONNECT }
             val stopPending = PendingIntent.getService(
                 this,
                 1,
@@ -218,6 +347,7 @@ class YaldaVpnService : VpnService() {
     data class TunnelServiceState(
         val isRunning: Boolean = false,
         val tunFd: Int = -1,
+        val engineConnected: Boolean = false,
         val killSwitchHoldMode: Boolean = false,
         val ipv6Routed: Boolean = false,
         val dnsServer: String? = null,
@@ -229,6 +359,8 @@ class YaldaVpnService : VpnService() {
         const val ACTION_START = "com.example.yalda.VPN_START"
         const val ACTION_DISCONNECT = "com.example.yalda.VPN_DISCONNECT"
         const val ACTION_HOLD_KILL_SWITCH = "com.example.yalda.VPN_KILL_SWITCH_HOLD"
+        const val ACTION_ENGINE_CONNECTED = "com.example.yalda.VPN_ENGINE_CONNECTED"
+        const val ACTION_REQUEST_DISCONNECT = "com.example.yalda.VPN_REQUEST_DISCONNECT"
 
         const val EXTRA_NODE_NAME = "extra_node_name"
         const val EXTRA_DNS = "extra_dns"
@@ -241,6 +373,22 @@ class YaldaVpnService : VpnService() {
 
         private val _serviceState = MutableStateFlow(TunnelServiceState())
         val serviceState: StateFlow<TunnelServiceState> = _serviceState.asStateFlow()
+        private val instanceLock = Any()
+        private var activeInstance: WeakReference<YaldaVpnService>? = null
+        @Volatile private var disconnectRequestHandler: (() -> Unit)? = null
+
+        fun setDisconnectRequestHandler(handler: (() -> Unit)?) {
+            disconnectRequestHandler = handler
+        }
+
+        fun platformHostOrThrow(): PlatformHost = synchronized(instanceLock) {
+            activeInstance?.get()?.platformHost
+                ?: throw IllegalStateException("VPN service is not active; cannot register Concord platform host")
+        }
+
+        fun consumePendingNativeTunFd(expectedFd: Int): Int = synchronized(instanceLock) {
+            activeInstance?.get()?.consumePendingNativeTunFd(expectedFd) ?: -1
+        }
 
         fun startTunnelIntent(
             context: Context,
@@ -261,11 +409,17 @@ class YaldaVpnService : VpnService() {
         fun holdKillSwitchIntent(context: Context): Intent =
             Intent(context, YaldaVpnService::class.java).apply { action = ACTION_HOLD_KILL_SWITCH }
 
+        fun markEngineConnectedIntent(context: Context, nodeName: String): Intent =
+            Intent(context, YaldaVpnService::class.java).apply {
+                action = ACTION_ENGINE_CONNECTED
+                putExtra(EXTRA_NODE_NAME, nodeName)
+            }
+
         fun stopTunnelIntent(context: Context): Intent =
             Intent(context, YaldaVpnService::class.java).apply { action = ACTION_DISCONNECT }
 
         fun forceClearState() {
-            _serviceState.value = TunnelServiceState(isRunning = false, tunFd = -1)
+            _serviceState.value = TunnelServiceState(isRunning = false, tunFd = -1, engineConnected = false)
         }
     }
 }

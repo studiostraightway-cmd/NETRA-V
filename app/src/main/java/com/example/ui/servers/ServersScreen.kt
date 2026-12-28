@@ -81,6 +81,7 @@ fun ServersScreen(
     probeProgress: Pair<Int, Int>?,
     onSelectServer: (ServerEntity) -> Unit,
     onProbeAll: () -> Unit,
+    onCancelProbe: () -> Unit,
     onProbeSingle: (ServerEntity) -> Unit,
     onLoadHealthHistory: (Long) -> Unit,
     onRunSpeedTest: (ServerEntity, Boolean) -> Unit,
@@ -168,6 +169,16 @@ fun ServersScreen(
                     Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.size(6.dp))
                     Text(strings.smartPick, maxLines = 1)
+                }
+            }
+
+            if (isProbing) {
+                Spacer(Modifier.height(6.dp))
+                OutlinedButton(
+                    onClick = onCancelProbe,
+                    modifier = Modifier.fillMaxWidth().testTag("cancel_probe_button")
+                ) {
+                    Text(if (strings.isRtl) "توقف آزمایش" else "Stop test")
                 }
             }
 

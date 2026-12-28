@@ -51,6 +51,7 @@ import com.example.storage.AppSettingsEntity
 import com.example.ui.components.SectionHeader
 import com.example.ui.i18n.AppStrings
 import com.example.ui.theme.JetBrainsMonoFamily
+import com.example.ui.theme.NetraThemeChoices
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -169,15 +170,42 @@ fun SettingsScreen(
             // Appearance & Language
             SectionHeader(strings.secAppearance)
             SettingsGroup {
-                Text(strings.themeMode, style = MaterialTheme.typography.labelMedium)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("DARK", "LIGHT", "SYSTEM").forEach { mode ->
-                        FilterChip(
-                            selected = settings.themeMode == mode,
-                            onClick = { onUpdateSettings { it.copy(themeMode = mode) } },
-                            label = { Text(mode) },
-                            modifier = Modifier.testTag("theme_chip_${mode.lowercase()}")
-                        )
+                Text(
+                    text = strings.themeMode,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = if (strings.isRtl) "یکی از شش ترکیب رنگ با کنتراست خوانا را انتخاب کنید." else "Choose one of six balanced, high-contrast color palettes.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                NetraThemeChoices.chunked(3).forEachIndexed { rowIndex, rowChoices ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        rowChoices.forEach { choice ->
+                            FilterChip(
+                                selected = settings.themeMode.equals(choice.key, ignoreCase = true),
+                                onClick = { onUpdateSettings { it.copy(themeMode = choice.key) } },
+                                label = {
+                                    Text(
+                                        if (strings.isRtl) choice.labelFa else choice.labelEn,
+                                        maxLines = 1
+                                    )
+                                },
+                                leadingIcon = {
+                                    Text("●", color = choice.swatch, style = MaterialTheme.typography.titleMedium)
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("theme_chip_${choice.key.lowercase()}")
+                            )
+                        }
+                        if (rowChoices.size < 3) {
+                            repeat(3 - rowChoices.size) { Spacer(Modifier.weight(1f)) }
+                        }
                     }
                 }
                 Spacer(Modifier.height(4.dp))
