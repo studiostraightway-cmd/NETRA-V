@@ -111,17 +111,17 @@ class ClashRuntimeConfigBuilderTest {
     fun convertsClashYamlRecordWithStandardFourSpaceIndentation() {
         // This is the parser's stored form: first line is trimmed, later YAML lines
         // retain their original four-space indentation.
-        val raw = "  - name: Original node\\n" +
-            "    type: vless\\n" +
-            "    server: edge.example\\n" +
-            "    port: 443\\n" +
-            "    uuid: 123e4567-e89b-12d3-a456-426614174000\\n" +
-            "    tls: true\\n" +
-            "    servername: sni.example\\n" +
-            "    network: ws\\n" +
-            "    ws-opts:\\n" +
-            "      path: /tunnel\\n" +
-            "      headers:\\n" +
+        val raw = "  - name: Original node\n" +
+            "    type: vless\n" +
+            "    server: edge.example\n" +
+            "    port: 443\n" +
+            "    uuid: 123e4567-e89b-12d3-a456-426614174000\n" +
+            "    tls: true\n" +
+            "    servername: sni.example\n" +
+            "    network: ws\n" +
+            "    ws-opts:\n" +
+            "      path: /tunnel\n" +
+            "      headers:\n" +
             "        Host: cdn.example"
 
         val result = build(raw)
