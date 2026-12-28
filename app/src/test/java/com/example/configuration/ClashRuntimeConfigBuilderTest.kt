@@ -106,4 +106,44 @@ class ClashRuntimeConfigBuilderTest {
         assertFalse(result is ClashRuntimeConfigBuilder.Result.Success)
         assertNotNull((result as ClashRuntimeConfigBuilder.Result.Failure).reason)
     }
+
+    @Test
+    fun convertsClashYamlRecordWithStandardFourSpaceIndentation() {
+        val raw = """
+              - name: Original node
+                type: vless
+                server: edge.example
+                port: 443
+                uuid: 123e4567-e89b-12d3-a456-426614174000
+                tls: true
+                servername: sni.example
+                network: ws
+                ws-opts:
+                  path: /tunnel
+                  headers:
+                    Host: cdn.example
+        """.trimIndent()
+
+        val result = build(raw)
+        assertTrue("Expected a converted YAML profile, got $result", result is ClashRuntimeConfigBuilder.Result.Success)
+        val yaml = (result as ClashRuntimeConfigBuilder.Result.Success).profileYaml
+        assertTrue(yaml.contains("  - name: \"NETRA Test Node\""))
+        assertTrue(yaml.contains("    type: vless"))
+        assertTrue(yaml.contains("    server: edge.example"))
+        assertTrue(yaml.contains("      path: /tunnel"))
+        assertTrue(yaml.contains("        Host: cdn.example"))
+    }
+
+    @Test
+    fun convertsInlineClashYamlProxyRecord() {
+        val raw = """- {name: "Original, node", type: trojan, server: edge.example, port: 443, password: secret, sni: edge.example}"""
+        val result = build(raw)
+        assertTrue("Expected a converted YAML profile, got $result", result is ClashRuntimeConfigBuilder.Result.Success)
+        val yaml = (result as ClashRuntimeConfigBuilder.Result.Success).profileYaml
+        assertTrue(yaml.contains("  - name: \"NETRA Test Node\""))
+        assertTrue(yaml.contains("    type: trojan"))
+        assertTrue(yaml.contains("    server: edge.example"))
+        assertTrue(yaml.contains("    password: secret"))
+    }
+
 }
