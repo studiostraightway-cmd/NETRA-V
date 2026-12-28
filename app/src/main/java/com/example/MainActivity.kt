@@ -254,6 +254,7 @@ fun YaldaVpnApp(viewModel: MainViewModel) {
                 probeProgress = probeProgress,
                 onSelectServer = viewModel::selectServer,
                 onProbeAll = viewModel::probeAllServers,
+                onCancelProbe = viewModel::cancelProbeAllServers,
                 onProbeSingle = viewModel::probeSingleServer,
                 onLoadHealthHistory = viewModel::loadHealthHistory,
                 onRunSpeedTest = viewModel::runBoundedSpeedTest,
