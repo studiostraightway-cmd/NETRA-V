@@ -160,6 +160,7 @@ class YaldaRobolectricTest {
         assertTrue(urls.contains("https://raw.githubusercontent.com/lemonnova/free-clash-nodes/main/clash.yaml"))
         assertTrue(urls.contains("https://raw.githubusercontent.com/passionsu-su/free-nodes/main/clash/cn.yaml"))
         assertTrue(urls.contains("https://radarhub.top/clash.yaml"))
+        assertTrue(urls.contains("https://radarhub.top/by-source/leon406-subcrawler.txt"))
         assertTrue(urls.contains("https://raw.githubusercontent.com/Au1rxx/free-vpn-subscriptions/main/output/clash.yaml"))
         assertTrue(urls.contains("https://raw.githubusercontent.com/Komeiji6/Clash-config/main/cmfa-merged-config.yaml"))
     }
