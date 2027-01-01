@@ -24,7 +24,8 @@ object ClashRuntimeConfigBuilder {
         ipv6Enabled: Boolean,
         socksPort: Int = 1080,
         httpPort: Int = 8080,
-        routingMode: String = "RULE_BASED"
+        routingMode: String = "RULE_BASED",
+        tlsClientFingerprint: String = "AUTO"
     ): Result {
         val raw = rawProxyBlock.replace("\r\n", "\n").trim()
         if (raw.isEmpty() || raw.length > MAX_RECORD || '\u0000' in raw) {
@@ -36,6 +37,11 @@ object ClashRuntimeConfigBuilder {
         val dns1 = normalizeDns(dnsPrimary) ?: return Result.Failure("Primary DNS must be a valid IP or HTTPS DoH URL.")
         val dns2 = normalizeDns(dnsSecondary) ?: return Result.Failure("Secondary DNS must be a valid IP or HTTPS DoH URL.")
         val name = nodeName.trim().ifEmpty { "NETRA-Node" }
+        val fingerprintChoice = tlsClientFingerprint.trim().uppercase()
+        if (fingerprintChoice !in setOf("", "AUTO", "CHROME", "CHROME120", "RANDOM")) {
+            return Result.Failure("Unsupported TLS ClientHello fingerprint choice.")
+        }
+        val fingerprint = normalizeClientFingerprint(fingerprintChoice)
         return when {
             raw.startsWith("{") -> buildJson(raw, name, dns1, dns2, ipv6Enabled, socksPort, httpPort, routingMode)
             raw.startsWith("vless://", true) ||
@@ -47,9 +53,9 @@ object ClashRuntimeConfigBuilder {
                 raw.startsWith("tuic://", true) -> {
                 val proxy = parseProxyUri(raw)
                     ?: return Result.Failure("This proxy URI is incomplete or uses an unsupported transport/security option.")
-                buildJson(proxy.toString(), name, dns1, dns2, ipv6Enabled, socksPort, httpPort, routingMode)
+                buildJson(proxy.toString(), name, dns1, dns2, ipv6Enabled, socksPort, httpPort, routingMode, fingerprint)
             }
-            else -> buildYaml(raw, name, dns1, dns2, ipv6Enabled, socksPort, httpPort, routingMode)
+            else -> buildYaml(raw, name, dns1, dns2, ipv6Enabled, socksPort, httpPort, routingMode, fingerprint)
         }
     }
 
@@ -101,7 +107,7 @@ object ClashRuntimeConfigBuilder {
                     result.put("reality-opts", reality)
                 }
                 val network = (query["type"] ?: query["net"] ?: "tcp").lowercase()
-                if (security == "reality" && network !in setOf("tcp", "raw", "grpc")) return null
+                if (security == "reality" && network !in setOf("tcp", "raw", "grpc", "xhttp")) return null
                 if (applyTransport(result, network,
                         (query["servicename"] ?: query["path"]).orEmpty(), query["host"].orEmpty()) != null) return null
                 result
@@ -188,6 +194,19 @@ object ClashRuntimeConfigBuilder {
                 proxy.put("network", "grpc").put("grpc-opts", options)
                 null
             }
+            "httpupgrade" -> {
+                val options = JSONObject().put("path", path.ifBlank { "/" }).put("v2ray-http-upgrade", true)
+                if (hostHeader.isNotBlank()) options.put("headers", JSONObject().put("Host", hostHeader))
+                proxy.put("network", "ws").put("ws-opts", options)
+                null
+            }
+            "xhttp" -> {
+                val options = JSONObject()
+                    .put("path", path.ifBlank { "/" })
+                    .put("host", hostHeader)
+                proxy.put("network", "xhttp").put("xhttp-opts", options)
+                null
+            }
             else -> "unsupported transport: $network"
         }
     }
@@ -270,7 +289,7 @@ object ClashRuntimeConfigBuilder {
         val transport = source.optJSONObject("transport")
         if (transport != null) {
             val network = transport.optString("type").ifBlank { "tcp" }.lowercase()
-            if (type == "vless" && realityEnabled && network !in setOf("tcp", "raw", "grpc")) return null
+            if (type == "vless" && realityEnabled && network !in setOf("tcp", "raw", "grpc", "xhttp")) return null
             when (network) {
                 "tcp", "raw" -> Unit
                 "ws" -> {
@@ -281,6 +300,24 @@ object ClashRuntimeConfigBuilder {
                     }
                     result.put("network", "ws").put("ws-opts", options)
                 }
+                "httpupgrade" -> {
+                    val options = JSONObject().put("path", transport.optString("path", "/"))
+                        .put("v2ray-http-upgrade", true)
+                    val headers = transport.optJSONObject("headers")
+                    headers?.optString("Host")?.takeIf { it.isNotBlank() }?.let {
+                        options.put("headers", JSONObject().put("Host", it))
+                    }
+                    result.put("network", "ws").put("ws-opts", options)
+                }
+                "xhttp" -> {
+                    val options = JSONObject()
+                        .put("path", transport.optString("path", "/"))
+                        .put("host", transport.optString("host"))
+                        .put("mode", transport.optString("mode", "auto"))
+                    val headers = transport.optJSONObject("headers")
+                    if (headers != null) options.put("headers", headers)
+                    result.put("network", "xhttp").put("xhttp-opts", options)
+                }
                 "grpc" -> result.put("network", "grpc")
                     .put("grpc-opts", JSONObject().put("grpc-service-name", transport.optString("service_name")))
                 else -> return null
@@ -289,7 +326,10 @@ object ClashRuntimeConfigBuilder {
         return result
     }
 
-    private fun buildJson(raw: String, name: String, dns1: String, dns2: String, ipv6: Boolean, socks: Int, http: Int, routingMode: String): Result {
+    private fun buildJson(
+        raw: String, name: String, dns1: String, dns2: String, ipv6: Boolean,
+        socks: Int, http: Int, routingMode: String, fingerprint: String?
+    ): Result {
         val plan = routingPlan(routingMode, ipv6)
         val source = try { JSONObject(raw) } catch (_: Throwable) {
             return Result.Failure("JSON node record is malformed.")
@@ -304,6 +344,10 @@ object ClashRuntimeConfigBuilder {
         if (type !in allowed || proxy.optString("server").isBlank() || proxy.optInt("port", -1) !in 1..65535) {
             return Result.Failure("Proxy record is incomplete or uses a protocol not supported by this runtime profile.")
         }
+        val tlsEnabled = proxy.optBoolean("tls", false) ||
+            proxy.has("reality-opts") ||
+            type in setOf("trojan", "hysteria", "hysteria2", "tuic", "anytls")
+        if (tlsEnabled && fingerprint != null) proxy.put("client-fingerprint", fingerprint)
         proxy.put("name", name)
         val profile = JSONObject()
             .put("mixed-port", 0)
@@ -325,7 +369,10 @@ object ClashRuntimeConfigBuilder {
         return Result.Success(profile.toString())
     }
 
-    private fun buildYaml(raw: String, name: String, dns1: String, dns2: String, ipv6: Boolean, socks: Int, http: Int, routingMode: String): Result {
+    private fun buildYaml(
+        raw: String, name: String, dns1: String, dns2: String, ipv6: Boolean,
+        socks: Int, http: Int, routingMode: String, fingerprint: String?
+    ): Result {
         val plan = routingPlan(routingMode, ipv6)
         var lines = raw.lines().toMutableList()
         var first = lines.indexOfFirst { it.isNotBlank() }
@@ -376,10 +423,10 @@ object ClashRuntimeConfigBuilder {
             normalized.startsWith("reality-opts:") || normalized == "reality:"
         }
         if (proxyType in setOf("vless", "vmess", "trojan") &&
-            proxyNetwork !in setOf("tcp", "raw", "ws", "grpc")) {
+            proxyNetwork !in setOf("tcp", "raw", "ws", "grpc", "httpupgrade", "xhttp")) {
             return Result.Failure("Unsupported stream transport '$proxyNetwork' for $proxyType in the current Concord profile builder.")
         }
-        if (proxyType == "vless" && yamlReality && proxyNetwork !in setOf("tcp", "raw", "grpc")) {
+        if (proxyType == "vless" && yamlReality && proxyNetwork !in setOf("tcp", "raw", "grpc", "xhttp")) {
             return Result.Failure("VLESS REALITY supports only RAW/TCP or gRPC in this runtime; WebSocket and other transports are rejected.")
         }
         val secondEntry = lines.drop(first + 1).any { line ->
@@ -399,7 +446,24 @@ object ClashRuntimeConfigBuilder {
                 line.drop(indentShift.coerceAtMost(indent))
             }
         }
-        val proxyBlock = normalizedLines.joinToString("\n") { "  $it" }
+        val finalProxyLines = normalizedLines.toMutableList()
+        val tlsEnabled = proxyType in setOf("trojan", "hysteria", "hysteria2", "tuic", "anytls") ||
+            lines.any { line ->
+                val key = rootKey(line)
+                key == "reality-opts" || key == "ech-opts" || key == "shadow-tls-opts" ||
+                    (key == "tls" && line.substringAfter(':').trim().equals("true", ignoreCase = true))
+            }
+        if (tlsEnabled && fingerprint != null) {
+            val existingFingerprint = lines.indexOfFirst { rootKey(it) == "client-fingerprint" }
+            if (existingFingerprint >= 0) {
+                finalProxyLines[existingFingerprint] =
+                    finalProxyLines[existingFingerprint].substringBefore("client-fingerprint:") +
+                        "client-fingerprint: $fingerprint"
+            } else {
+                finalProxyLines.add("  client-fingerprint: $fingerprint")
+            }
+        }
+        val proxyBlock = finalProxyLines.joinToString("\n") { "  $it" }
         val bool = if (ipv6) "true" else "false"
         val profile = buildString {
             appendLine("mixed-port: 0")
@@ -526,4 +590,12 @@ object ClashRuntimeConfigBuilder {
 
     private fun quote(value: String): String =
         "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", " ").replace("\r", " ") + "\""
+    private fun normalizeClientFingerprint(raw: String): String? = when (raw) {
+        "", "AUTO" -> null
+        "CHROME" -> "chrome"
+        "CHROME120" -> "chrome120"
+        "RANDOM" -> "random"
+        else -> null
+    }
+
 }

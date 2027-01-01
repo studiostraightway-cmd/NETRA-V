@@ -110,4 +110,41 @@ class BestLocationAdvisorTest {
         assertNotNull(result)
         assertEquals(BestLocationRecommendation.Evidence.PREVIOUSLY_CONNECTED, result!!.evidence)
     }
+    @Test
+    fun restrictedProfileRanksTcpAboveEquivalentUdpFirstNodes() {
+        val tcp = server(11, "TCP VLESS", 40, 40f)
+        val udp = server(12, "UDP Hysteria2", 40, 40f).copy(protocol = "HYSTERIA2")
+        val selected = SmartSelector.selectBest(
+            servers = listOf(udp, tcp),
+            weights = SmartSelector.Weights(),
+            networkProfile = "RESTRICTED",
+            nowMs = 200L
+        )
+        assertNotNull(selected)
+        assertEquals(11L, selected!!.server.id)
+        assertTrue(selected.rationale.contains("UDP/QUIC deprioritized"))
+    }
+
+    @Test
+    fun tcpOnlyProfileExcludesUdpFirstNodesAndReturnsNullWhenNoTcpNodeExists() {
+        val udp = server(21, "UDP TUIC", 10, 90f).copy(protocol = "TUIC")
+        val tcp = server(22, "TCP Trojan", 90, 20f).copy(protocol = "TROJAN")
+        val selected = SmartSelector.selectBest(
+            servers = listOf(udp, tcp),
+            weights = SmartSelector.Weights(),
+            networkProfile = "TCP_ONLY",
+            nowMs = 200L
+        )
+        assertNotNull(selected)
+        assertEquals(22L, selected!!.server.id)
+
+        val noTcp = SmartSelector.selectBest(
+            servers = listOf(udp),
+            weights = SmartSelector.Weights(),
+            networkProfile = "TCP_ONLY",
+            nowMs = 200L
+        )
+        assertNull(noTcp)
+    }
+
 }

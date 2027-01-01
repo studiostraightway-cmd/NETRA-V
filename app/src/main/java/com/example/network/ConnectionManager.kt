@@ -198,6 +198,7 @@ class ConnectionManager(
             )?.server ?: allServers
                 .asSequence()
                 .filter { it.isValid && it.healthStatus != "UNREACHABLE" && it.cooldownUntil <= System.currentTimeMillis() }
+                .filter { SmartSelector.isAllowedForNetworkProfile(it, settings.networkProfile) }
                 .sortedWith(
                     compareByDescending<ServerEntity> { it.isLastSuccessful }
                         .thenByDescending { it.lastTestedAt }
@@ -215,7 +216,8 @@ class ConnectionManager(
                 .filter {
                     it.isValid &&
                         it.cooldownUntil <= System.currentTimeMillis() &&
-                        (it.healthStatus != "UNREACHABLE" || it.isLastSuccessful)
+                        (it.healthStatus != "UNREACHABLE" || it.isLastSuccessful) &&
+                        SmartSelector.isAllowedForNetworkProfile(it, settings.networkProfile)
                 }
                 .sortedWith(
                     compareByDescending<ServerEntity> { it.isLastSuccessful }
@@ -243,6 +245,22 @@ class ConnectionManager(
                 phase = ConnectionPhase.ERROR,
                 statusMessage = msg,
                 lastError = msg,
+                killSwitchState = KillSwitchPolicy.evaluate(ksConfig, tunnelActive = false, isRecovering = false)
+            )
+            return@withLock
+        }
+
+        if (!SmartSelector.isAllowedForNetworkProfile(chosen, settings.networkProfile)) {
+            val message = if (isFa) {
+                "این سرور از UDP/QUIC استفاده می‌کند و با حالت «فقط TCP» سازگار نیست. حالت شبکه را روی خودکار/محدود بگذارید یا سرور TCP انتخاب کنید."
+            } else {
+                "This server uses UDP/QUIC and is incompatible with TCP-only mode. Switch to Auto/Restricted or select a TCP-based server."
+            }
+            _state.value = _state.value.copy(
+                phase = ConnectionPhase.ERROR,
+                activeServer = chosen,
+                statusMessage = message,
+                lastError = message,
                 killSwitchState = KillSwitchPolicy.evaluate(ksConfig, tunnelActive = false, isRecovering = false)
             )
             return@withLock
@@ -378,7 +396,8 @@ class ConnectionManager(
             ipv6Enabled = settings.ipv6Policy.equals("TUNNEL", ignoreCase = true),
             socksPort = settings.socksPort,
             httpPort = settings.httpPort,
-            routingMode = settings.routingMode
+            routingMode = settings.routingMode,
+            tlsClientFingerprint = settings.tlsClientFingerprint
         )) {
             is ClashRuntimeConfigBuilder.Result.Success -> built.profileYaml
             is ClashRuntimeConfigBuilder.Result.Failure -> {

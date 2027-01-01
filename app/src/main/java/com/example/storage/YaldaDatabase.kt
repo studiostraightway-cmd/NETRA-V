@@ -19,7 +19,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         DiagnosticReportEntity::class,
         ExcludedServerEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class YaldaDatabase : RoomDatabase() {
@@ -53,6 +53,13 @@ abstract class YaldaDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE app_settings ADD COLUMN networkProfile TEXT NOT NULL DEFAULT 'AUTO'")
+                db.execSQL("ALTER TABLE app_settings ADD COLUMN tlsClientFingerprint TEXT NOT NULL DEFAULT 'AUTO'")
+            }
+        }
+
         @Volatile
         private var instance: YaldaDatabase? = null
 
@@ -63,7 +70,7 @@ abstract class YaldaDatabase : RoomDatabase() {
                     YaldaDatabase::class.java,
                     DB_NAME
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .setJournalMode(JournalMode.WRITE_AHEAD_LOGGING) // Crash-safe atomic transactions
                     .build()
                     .also { instance = it }

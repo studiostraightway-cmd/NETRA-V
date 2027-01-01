@@ -115,7 +115,7 @@ fun SettingsScreen(
         abs(settings.weightHistory - 10f) < 0.1f
     val isProtectionProfile = settings.killSwitchEnabled &&
         settings.ipv6Policy == "BLOCK" && settings.weightStability >= 38f && settings.weightSpeed <= 6f
-    val isRestrictedProfile = settings.autoReconnect &&
+    val isRestrictedProfile = settings.networkProfile == "RESTRICTED" && settings.autoReconnect &&
         abs(settings.weightStability - 35f) < 0.1f &&
         abs(settings.weightLatency - 30f) < 0.1f &&
         abs(settings.weightPacketLoss - 25f) < 0.1f &&
@@ -385,6 +385,7 @@ fun SettingsScreen(
                                     weightHistory = 10f,
                                     autoReconnect = true,
                                     smartSelection = true,
+                                    networkProfile = "RESTRICTED",
                                     killSwitchEnabled = true,
                                     dnsProtectionEnabled = true,
                                     ipv6Policy = "BLOCK"
@@ -415,6 +416,75 @@ fun SettingsScreen(
                         modifier = Modifier.weight(1f).testTag("profile_protection")
                     )
                 }
+            }
+
+            // Restricted networks and TLS ClientHello settings
+            SectionHeader(if (strings.isRtl) "سازگاری با شبکه‌های محدود" else "Restricted Network Compatibility")
+            SettingsGroup {
+                Text(
+                    if (strings.isRtl) {
+                        "این پروفایل‌ها مسیرهای سازگار را اولویت‌بندی می‌کنند؛ هیچ حالت واحدی روی همه اپراتورها یا هنگام قطع کامل اینترنت بین‌الملل تضمین‌شده نیست."
+                    } else {
+                        "These profiles prioritize compatible paths; no single mode works on every carrier or during a complete international upstream cutoff."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("AUTO", "RESTRICTED", "TCP_ONLY").forEach { mode ->
+                        FilterChip(
+                            selected = settings.networkProfile == mode,
+                            onClick = { onUpdateSettings { it.copy(networkProfile = mode) } },
+                            label = {
+                                Text(when (mode) {
+                                    "RESTRICTED" -> if (strings.isRtl) "شبکه محدود" else "Restricted"
+                                    "TCP_ONLY" -> if (strings.isRtl) "فقط TCP" else "TCP only"
+                                    else -> if (strings.isRtl) "خودکار" else "Auto"
+                                }, maxLines = 1)
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+                Text(
+                    if (strings.isRtl) {
+                        "فقط TCP: سرورهای UDP/QUIC مانند Hysteria2 و TUIC کنار گذاشته می‌شوند. حالت محدود آن‌ها را حذف نمی‌کند، فقط امتیازشان را پایین می‌آورد."
+                    } else {
+                        "TCP only excludes UDP/QUIC nodes such as Hysteria2 and TUIC. Restricted mode keeps them as fallbacks but lowers their rank."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    if (strings.isRtl) "اثر انگشت TLS ClientHello" else "TLS ClientHello Fingerprint",
+                    style = MaterialTheme.typography.labelMedium
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("AUTO", "CHROME", "CHROME120", "RANDOM").forEach { fingerprint ->
+                        FilterChip(
+                            selected = settings.tlsClientFingerprint == fingerprint,
+                            onClick = { onUpdateSettings { it.copy(tlsClientFingerprint = fingerprint) } },
+                            label = {
+                                Text(when (fingerprint) {
+                                    "CHROME" -> "Chrome"
+                                    "CHROME120" -> "Chrome120"
+                                    "RANDOM" -> if (strings.isRtl) "تصادفی" else "Random"
+                                    else -> if (strings.isRtl) "خودکار" else "Auto"
+                                }, maxLines = 1)
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+                Text(
+                    if (strings.isRtl) {
+                        "این گزینه فقط ClientHello اتصال‌های TLS سازگار را تغییر می‌دهد و باید با پیکربندی سرور سازگار باشد؛ SNI، IP یا هویت را جعل نمی‌کند. در حالت خودکار، fingerprint کانفیگ حفظ می‌شود."
+                    } else {
+                        "This changes only the ClientHello fingerprint for compatible TLS nodes and must match the server configuration. It does not forge SNI, IP or identity. Auto preserves the profile setting."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
 
             // Connection

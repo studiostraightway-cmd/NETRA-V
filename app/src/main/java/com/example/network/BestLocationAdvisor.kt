@@ -66,7 +66,8 @@ object BestLocationAdvisor {
             servers = servers,
             weights = weightsFor(settings, network),
             currentServerId = settings.selectedServerId,
-            nowMs = nowMs
+            nowMs = nowMs,
+            networkProfile = settings.networkProfile
         ) ?: return null
 
         val server = best.server

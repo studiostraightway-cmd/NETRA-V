@@ -50,12 +50,16 @@ object SmartSelector {
     fun scoreServer(
         server: ServerEntity,
         weights: Weights,
-        nowMs: Long = System.currentTimeMillis()
+        nowMs: Long = System.currentTimeMillis(),
+        networkProfile: String = "AUTO"
     ): ScoredServer {
         val w = weights.normalized()
 
         if (!server.isValid) {
             return ScoredServer(server, 0f, "Excluded: invalid config", eligible = false)
+        }
+        if (!isAllowedForNetworkProfile(server, networkProfile)) {
+            return ScoredServer(server, 0f, "Excluded: UDP/QUIC is disabled by TCP-only mode", eligible = false)
         }
         if (server.healthStatus == "UNREACHABLE" && !server.isLastSuccessful) {
             return ScoredServer(server, 0f, "Excluded: unreachable on last probe", eligible = false)
@@ -77,15 +81,20 @@ object SmartSelector {
         val speedNorm = server.downloadMbps?.let { (it * 2f).coerceIn(0f, 100f) } ?: 45f // Neutral until user runs speed test
         val historyNorm = server.successRate.coerceIn(0f, 100f)
 
-        val totalScore = (
+        val rawScore = (
             stabilityNorm * w.stability +
                 latencyNorm * w.latency +
                 lossNorm * w.packetLoss +
                 speedNorm * w.speed +
                 historyNorm * w.history
-            ).coerceIn(0f, 100f)
+            )
+        val restrictedPenalty = if (
+            networkProfile.equals("RESTRICTED", ignoreCase = true) && isUdpFirst(server)
+        ) 18f else 0f
+        val totalScore = (rawScore - restrictedPenalty).coerceIn(0f, 100f)
 
         val reasons = mutableListOf<String>()
+        if (restrictedPenalty > 0f) reasons.add("UDP/QUIC deprioritized for restricted networks")
         server.latencyMs?.let { reasons.add("${it}ms RTT") }
         server.jitterMs?.let { if (it <= 25) reasons.add("low jitter (${it}ms)") }
         server.packetLossPct?.let { reasons.add("${it.roundToInt()}% loss") }
@@ -112,13 +121,14 @@ object SmartSelector {
         protocolFilter: String? = null,
         currentServerId: Long? = null,
         minImprovementMargin: Float = 8f,
-        nowMs: Long = System.currentTimeMillis()
+        nowMs: Long = System.currentTimeMillis(),
+        networkProfile: String = "AUTO"
     ): ScoredServer? {
         val candidates = servers
             .asSequence()
             .filter { countryFilter.isNullOrBlank() || it.countryCode.equals(countryFilter, true) }
             .filter { protocolFilter.isNullOrBlank() || it.protocol.equals(protocolFilter, true) }
-            .map { scoreServer(it, weights, nowMs) }
+            .map { scoreServer(it, weights, nowMs, networkProfile) }
             .filter { it.eligible }
             .sortedByDescending { it.score }
             .toList()
@@ -132,6 +142,18 @@ object SmartSelector {
         }
         return top
     }
+
+    fun isUdpFirst(server: ServerEntity): Boolean {
+        val protocol = server.protocol.trim().uppercase()
+        if (protocol in setOf("HYSTERIA", "HYSTERIA2", "TUIC", "WIREGUARD", "MASQUE", "SHADOWQUIC")) {
+            return true
+        }
+        val network = server.network.trim().lowercase()
+        return network == "udp" || network.contains("udp") || network.contains("quic")
+    }
+
+    fun isAllowedForNetworkProfile(server: ServerEntity, profile: String): Boolean =
+        !profile.equals("TCP_ONLY", ignoreCase = true) || !isUdpFirst(server)
 
     fun cooldownForFailures(consecutiveFailures: Int, nowMs: Long = System.currentTimeMillis()): Long {
         val seconds = when (consecutiveFailures) {

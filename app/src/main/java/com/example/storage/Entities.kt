@@ -196,7 +196,11 @@ data class AppSettingsEntity(
     @ColumnInfo(defaultValue = "1080")
     val socksPort: Int = 1080,
     @ColumnInfo(defaultValue = "8080")
-    val httpPort: Int = 8080
+    val httpPort: Int = 8080,
+    @ColumnInfo(defaultValue = "'AUTO'")
+    val networkProfile: String = "AUTO", // AUTO, RESTRICTED, TCP_ONLY
+    @ColumnInfo(defaultValue = "'AUTO'")
+    val tlsClientFingerprint: String = "AUTO" // AUTO, CHROME, CHROME120, RANDOM
 )
 
 @Entity(

@@ -18,7 +18,8 @@ class ClashRuntimeConfigBuilderTest {
     private fun build(
         raw: String,
         routingMode: String = "RULE_BASED",
-        ipv6Enabled: Boolean = false
+        ipv6Enabled: Boolean = false,
+        tlsClientFingerprint: String = "AUTO"
     ): ClashRuntimeConfigBuilder.Result =
         ClashRuntimeConfigBuilder.build(
             rawProxyBlock = raw,
@@ -26,7 +27,8 @@ class ClashRuntimeConfigBuilderTest {
             dnsPrimary = "1.1.1.1",
             dnsSecondary = "8.8.8.8",
             ipv6Enabled = ipv6Enabled,
-            routingMode = routingMode
+            routingMode = routingMode,
+            tlsClientFingerprint = tlsClientFingerprint
         )
 
     private fun proxy(result: ClashRuntimeConfigBuilder.Result): JSONObject {
@@ -105,11 +107,16 @@ class ClashRuntimeConfigBuilderTest {
     }
 
     @Test
-    fun rejectsUnsupportedUriTransportsInsteadOfSilentlyProducingBrokenNodes() {
-        val uri = "vless://123e4567-e89b-12d3-a456-426614174000@node.example:443?type=xhttp&security=tls"
-        val result = build(uri)
-        assertFalse(result is ClashRuntimeConfigBuilder.Result.Success)
-        assertNotNull((result as ClashRuntimeConfigBuilder.Result.Failure).reason)
+    fun convertsVlessXhttpUriAndAppliesTlsClientFingerprint() {
+        val uri = "vless://123e4567-e89b-12d3-a456-426614174000@node.example:443" +
+            "?security=tls&sni=cdn.example&type=xhttp&path=%2Fedge&host=cdn.example&mode=auto"
+        val result = build(uri, tlsClientFingerprint = "CHROME120")
+        assertTrue("Expected XHTTP profile, got $result", result is ClashRuntimeConfigBuilder.Result.Success)
+        val profile = JSONObject((result as ClashRuntimeConfigBuilder.Result.Success).profileYaml)
+        val proxy = profile.getJSONArray("proxies").getJSONObject(0)
+        assertEquals("xhttp", proxy.getString("network"))
+        assertEquals("/edge", proxy.getJSONObject("xhttp-opts").getString("path"))
+        assertEquals("chrome120", proxy.getString("client-fingerprint"))
     }
 
     @Test
@@ -259,7 +266,7 @@ class ClashRuntimeConfigBuilderTest {
         assertNotNull((result as ClashRuntimeConfigBuilder.Result.Failure).reason)
     }
     @Test
-    fun rejectsClashYamlUnsupportedXhttpTransport() {
+    fun preservesClashXhttpOptionsAndAddsSelectedFingerprint() {
         val raw = "- name: Original node\n" +
             "  type: vless\n" +
             "  server: edge.example\n" +
@@ -268,10 +275,17 @@ class ClashRuntimeConfigBuilderTest {
             "  tls: true\n" +
             "  network: xhttp\n" +
             "  xhttp-opts:\n" +
-            "    path: /edge"
-        val result = build(raw)
-        assertFalse(result is ClashRuntimeConfigBuilder.Result.Success)
-        assertNotNull((result as ClashRuntimeConfigBuilder.Result.Failure).reason)
+            "    path: /edge\n" +
+            "    mode: packet-up\n" +
+            "    x-padding-bytes: 100-500"
+        val result = build(raw, tlsClientFingerprint = "CHROME")
+        assertTrue("Expected XHTTP profile, got $result", result is ClashRuntimeConfigBuilder.Result.Success)
+        val yaml = (result as ClashRuntimeConfigBuilder.Result.Success).profileYaml
+        assertTrue(yaml.contains("network: xhttp"))
+        assertTrue(yaml.contains("path: /edge"))
+        assertTrue(yaml.contains("mode: packet-up"))
+        assertTrue(yaml.contains("x-padding-bytes: 100-500"))
+        assertTrue(yaml.contains("client-fingerprint: chrome"))
     }
 
 
