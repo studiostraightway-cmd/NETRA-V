@@ -2,10 +2,17 @@ name: NETRA Select curated feeds and Pages
 
 on:
   workflow_dispatch:
+  pull_request:
+    branches: [main, "feature/**"]
+    paths:
+      - "services/netra-select/**"
+      - "site/**"
+      - ".github/workflows/netra-select.yml"
+      - "app/src/main/java/com/example/subscriptions/DefaultSources.kt"
   schedule:
     - cron: "17 */6 * * *"
   push:
-    branches: [main]
+    branches: [main, "feature/**"]
     paths:
       - "services/netra-select/**"
       - "site/**"
@@ -38,7 +45,7 @@ jobs:
 
   publish:
     name: Build feeds and publish NETRA Select
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     needs: test
     runs-on: ubuntu-latest
     environment:

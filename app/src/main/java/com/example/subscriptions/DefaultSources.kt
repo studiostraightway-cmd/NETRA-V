@@ -26,6 +26,8 @@ object DefaultSources {
         PresetSource("Guo0914 Free Node", "Community Clash subscription", "https://raw.githubusercontent.com/guo0914/Free-Node/main/clash.yaml", "CLASH_YAML"),
         PresetSource("Haiwanai Daily Nodes", "Daily checked public Clash feed", "https://raw.githubusercontent.com/haiwanai/free-nodes/main/sub.yaml", "CLASH_YAML"),
         PresetSource("735754647 Free Nodes", "Public Clash feed and connectivity benchmark", "https://735754647.github.io/Free-Nodes/clash.yaml", "CLASH_YAML"),
-        PresetSource("Wzmwayne Sanitized Nodes", "Sanitized Clash YAML feed", "https://raw.githubusercontent.com/wzmwayne/proxy-node/main/output/yoyapai/clash.yaml", "CLASH_YAML")
+        PresetSource("Wzmwayne Sanitized Nodes", "Sanitized Clash YAML feed", "https://raw.githubusercontent.com/wzmwayne/proxy-node/main/output/yoyapai/clash.yaml", "CLASH_YAML"),
+        PresetSource("NETRA Select • Clash", "منتخب‌های پالایش‌شده نترا؛ پالایش اولیه از منابع ثالث و انتخاب نهایی روی شبکه همین دستگاه.", "https://studiostraightway-cmd.github.io/NETRA-V/feeds/netra-select.yaml", "CLASH_YAML"),
+        PresetSource("NETRA Select • URI", "فهرست URI منتخب نترا؛ گره‌ها عمومی و متعلق به اپراتورهای ثالث هستند.", "https://studiostraightway-cmd.github.io/NETRA-V/feeds/netra-select.txt", "URI_LIST")
     )
 }

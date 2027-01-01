@@ -115,6 +115,7 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
             container.coreManager.initialize()
             try {
                 container.configRepository.ensureDefaultSourcesIfEmpty()
+                container.configRepository.ensureNetraSelectSources()
                 val migrated = container.configRepository.migrateLegacyEncryptedRecords()
                 val pruned = container.configRepository.enforceActiveNodeLimit(30)
                 if (migrated > 0) {

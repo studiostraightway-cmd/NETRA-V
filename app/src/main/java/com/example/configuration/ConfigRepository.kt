@@ -135,6 +135,37 @@ class ConfigRepository(
         return added
     }
 
+    /**
+     * Adds NETRA Select feeds on existing installations without replacing user sources.
+     * Feed URLs are encrypted with Android Keystore like all other subscription URLs.
+     */
+    suspend fun ensureNetraSelectSources(): Int {
+        val curated = com.example.subscriptions.DefaultSources.presets.filter {
+            it.name.startsWith("NETRA Select")
+        }
+        val existingUrls = getAllSources().map { it.url.trim().lowercase() }.toSet()
+        var added = 0
+        for (preset in curated) {
+            if (preset.url.trim().lowercase() !in existingUrls) {
+                db.sourceDao().insert(
+                    SourceEntity(
+                        name = preset.name,
+                        description = preset.description,
+                        sourceType = "URL",
+                        url = secureStorage.encrypt(preset.url),
+                        enabled = true,
+                        autoUpdate = true,
+                        updateIntervalHours = 6,
+                        lastStatus = "PENDING",
+                        detectedFormat = preset.category
+                    )
+                )
+                added++
+            }
+        }
+        return added
+    }
+
     suspend fun ensureDefaultSourcesIfEmpty(): Int {
         return if (getAllSources().isEmpty()) {
             restoreDefaultSources()
