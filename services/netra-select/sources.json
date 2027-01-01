@@ -1,0 +1,38 @@
+[
+  {
+    "name": "ClashConnectRules Community YAML",
+    "url": "https://raw.githubusercontent.com/ClashConnectRules/Self-Configuration/refs/heads/main/Clash.yaml"
+  },
+  {
+    "name": "Anaer Community YAML A",
+    "url": "https://raw.githubusercontent.com/anaer/Sub/refs/heads/main/proxies.yaml"
+  },
+  {
+    "name": "Anaer Community YAML B",
+    "url": "https://raw.githubusercontent.com/anaer/Sub/refs/heads/main/clash.yaml"
+  },
+  {
+    "name": "Zhuhaiuk Community Nodes",
+    "url": "https://raw.githubusercontent.com/zhuhaiuk/free-nodes/main/clash_config.yaml"
+  },
+  {
+    "name": "Vxiaov Community Nodes",
+    "url": "https://raw.githubusercontent.com/vxiaov/free_proxies/main/clash/clash.provider.yaml"
+  },
+  {
+    "name": "Ermaozi Community Subscribe",
+    "url": "https://raw.githubusercontent.com/ermaozi/get_subscribe/main/subscribe/clash.yml"
+  },
+  {
+    "name": "Peasoft Community URI List",
+    "url": "https://raw.githubusercontent.com/peasoft/NoMoreWalls/master/list.txt"
+  },
+  {
+    "name": "Barry-Far Community URI List",
+    "url": "https://raw.githubusercontent.com/barry-far/V2ray-Config/main/All_Configs_Sub.txt"
+  },
+  {
+    "name": "Komeiji6 Community Clash Meta",
+    "url": "https://raw.githubusercontent.com/Komeiji6/Clash-config/main/cmfa-merged-config.yaml"
+  }
+]

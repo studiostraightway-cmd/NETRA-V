@@ -1,0 +1,78 @@
+name: NETRA Select curated feeds and Pages
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 */6 * * *"
+  push:
+    branches: [main]
+    paths:
+      - "services/netra-select/**"
+      - "site/**"
+      - ".github/workflows/netra-select.yml"
+      - "app/src/main/java/com/example/subscriptions/DefaultSources.kt"
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: netra-select-publish
+  cancel-in-progress: false
+
+jobs:
+  test:
+    name: Validate NETRA Select parser and output policy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install parser dependency
+        run: python -m pip install --disable-pip-version-check -r services/netra-select/requirements.txt
+      - name: Run offline tests
+        working-directory: services/netra-select
+        run: python -m unittest discover -s tests -v
+
+  publish:
+    name: Build feeds and publish NETRA Select
+    if: github.event_name != 'pull_request'
+    needs: test
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install feed parser
+        run: python -m pip install --disable-pip-version-check -r services/netra-select/requirements.txt
+      - name: Build curated NETRA feeds
+        run: python services/netra-select/netra_select.py --output site
+      - name: Validate generated YAML and JSON
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          import yaml
+          summary = json.loads(Path("site/data/summary.json").read_text())
+          assert summary["selected_total"] >= 3
+          assert summary["selected_yaml"] <= 30
+          assert summary["selected_uri"] <= 30
+          document = yaml.safe_load(Path("site/feeds/netra-select.yaml").read_text())
+          assert isinstance(document, dict) and isinstance(document.get("proxies"), list)
+          assert len(document["proxies"]) <= 30
+          print("NETRA Select output checks passed")
+          PY
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
+      - name: Upload site artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - name: Deploy Pages
+        uses: actions/deploy-pages@v4
+
