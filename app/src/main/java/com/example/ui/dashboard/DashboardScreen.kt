@@ -114,6 +114,11 @@ fun DashboardScreen(
         ConnectionPhase.ERROR -> if (strings.isRtl) "تلاش مجدد" else "Retry"
         ConnectionPhase.DISCONNECTED -> if (strings.isRtl) "اتصال امن" else "Connect securely"
     }
+    val mapServer = when (connectionState.phase) {
+        ConnectionPhase.CONNECTED, ConnectionPhase.CONNECTING, ConnectionPhase.RECOVERING, ConnectionPhase.DISCONNECTING ->
+            connectionState.activeServer ?: selectedServer
+        else -> selectedServer
+    }
     val batterySaver = settings.batteryOptimizationMode.uppercase() in setOf("POWER_SAVER", "AGGRESSIVE", "BATTERY_SAVER")
 
     val securityLabel = when {
@@ -210,7 +215,7 @@ fun DashboardScreen(
                     ) {
                         OfflineWorldMapBackdrop(
                             servers = allServers,
-                            selectedServer = connectionState.activeServer ?: selectedServer,
+                            selectedServer = mapServer,
                             phase = connectionState.phase,
                             modifier = Modifier.fillMaxSize()
                         )
