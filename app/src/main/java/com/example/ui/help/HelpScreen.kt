@@ -105,6 +105,13 @@ private val guideSections = listOf(
         bodyEn = "While access is available, refresh sources, test nodes and keep multiple independent routes stored on the device. NETRA retains fetched configurations locally with encryption and can retry saved nodes during an outage. The exit IP is shown only when a request succeeds through Concord's own SOCKS inbound; a failed check never substitutes the phone's direct IP. Important: if no route to any reachable external server exists during a restriction, an app installed on the phone cannot create international connectivity by itself. Free nodes can fail or be unsafe; do not use unknown public servers for banking, passwords or sensitive data."
     ),
     GuideItem(
+        icon = Icons.Rounded.Public,
+        titleFa = "نقشه زنده نودها",
+        titleEn = "Live Node Map",
+        bodyFa = "نقشه پشت کره از داده جغرافیایی آفلاین استفاده می‌کند و کشورهایی را که کانفیگ واردشده دارند با نشانگر نمایش می‌دهد. نشانگر سبز، نود انتخاب‌شده هنگام اتصال را مشخص می‌کند. اگر نام شهر در کانفیگ صریح نباشد، نقطه از مرکز تقریبی کشور استفاده می‌کند؛ این نقشه GPS سرور یا مسیر فیزیکی بسته‌ها را اندازه‌گیری نمی‌کند و برای نمایش به اینترنت یا نقشه‌تایل نیاز ندارد.",
+        bodyEn = "The map behind the globe uses bundled offline geographic outlines and marks countries represented in your imported node list. The green marker identifies the selected node while connecting or connected. If a city is not explicitly named in the config, the pin uses an approximate country centroid; the map does not claim to know the server's GPS position or the packets' physical route, and it needs no map tiles or network requests."
+    ),
+    GuideItem(
         icon = Icons.Rounded.HealthAndSafety,
         titleFa = "عیب‌یابی و گزارش‌ها",
         titleEn = "Diagnostics, Logs & Reports",
