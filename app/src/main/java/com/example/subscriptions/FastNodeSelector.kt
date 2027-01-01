@@ -95,7 +95,7 @@ class FastNodeSelector(
             }
             return@coroutineScope NodeSelectionResult(
                 selected = reserve,
-                summary = "Quick scan: 0/${scannedTcpCount} TCP candidates reachable from ${tcpNodes.size}; ${unsupportedSampled} sampled config(s) unsupported; found ${reserve.size} UDP/QUIC fallback candidate(s).",
+                summary = "Quick scan: 0/${scannedTcpCount} TCP candidates reachable from ${tcpNodes.size}; ${unsupportedSampled} unsupported config(s) skipped; found ${reserve.size} UDP/QUIC fallback candidate(s).",
                 warning = warning
             )
         }
@@ -126,7 +126,7 @@ class FastNodeSelector(
             }
             return@coroutineScope NodeSelectionResult(
                 selected = reserve,
-                summary = "Confirmation: 0/${confirmPool.size} TCP endpoints passed after scanning ${scannedTcpCount}/${tcpNodes.size}; ${unsupportedSampled} sampled config(s) unsupported; found ${reserve.size} UDP/QUIC fallback candidate(s).",
+                summary = "Confirmation: 0/${confirmPool.size} TCP endpoints passed after scanning ${scannedTcpCount}/${tcpNodes.size}; ${unsupportedSampled} unsupported config(s) skipped; found ${reserve.size} UDP/QUIC fallback candidate(s).",
                 warning = warning
             )
         }
