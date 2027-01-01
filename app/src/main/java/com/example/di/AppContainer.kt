@@ -48,6 +48,7 @@ class AppContainer(context: Context) {
     val networkMonitor = NetworkMonitor(appContext)
     val healthChecker = HealthChecker(database.serverHealthDao())
     val speedTester = com.example.network.SpeedTester()
+    val publicIpChecker = com.example.network.PublicIpChecker()
     val connectionManager = ConnectionManager(
         context = appContext,
         coreManager = coreManager,
