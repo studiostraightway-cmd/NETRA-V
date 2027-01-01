@@ -63,22 +63,42 @@ class FastNodeSelector(
             )
         }
 
-        // Scan only configs that the actual Concord profile builder accepts.
-        val shortlist = compatibleTcp
-        val quick = probeAll(
-            nodes = shortlist,
-            samples = 1,
-            concurrency = 24,
-            timeoutMs = 1_400
-        )
-        val quickReachable = quick.mapNotNull { bundle ->
-            bundle.samples.firstOrNull()?.takeIf { it.success && it.rttMs != null }?.let { bundle.node to it }
-        }.sortedWith(
-            compareBy<Pair<ParsedNode, HealthChecker.ProbeSample>> { it.second.rttMs ?: Int.MAX_VALUE }
-                .thenBy { it.second.dnsMs ?: Int.MAX_VALUE }
-        )
+        // Probe disjoint, evenly sampled batches. Usually one batch is enough; if fewer than
+        // 60 candidates respond, expand to at most three batches (720 TCP nodes) so sparse feeds
+        // still have a chance to supply 30 useful nodes without serially scanning thousands.
+        val sampledFingerprints = HashSet<String>()
+        val quickReachable = ArrayList<Pair<ParsedNode, HealthChecker.ProbeSample>>()
+        var scannedTcpCount = 0
+        var batchCount = 0
+        while (batchCount < 3 && scannedTcpCount < compatibleTcp.size && quickReachable.size < 60) {
+            val remaining = compatibleTcp.filterNot { node ->
+                val key = node.fingerprint.ifBlank { "${node.protocol}:${node.host}:${node.port}" }
+                key in sampledFingerprints
+            }
+            if (remaining.isEmpty()) break
+            val batch = diverseShortlist(remaining, scanLimit)
+            batch.forEach { node ->
+                sampledFingerprints += node.fingerprint.ifBlank { "${node.protocol}:${node.host}:${node.port}" }
+            }
+            val batchResults = probeAll(
+                nodes = batch,
+                samples = 1,
+                concurrency = 24,
+                timeoutMs = 1_400
+            )
+            quickReachable += batchResults.mapNotNull { bundle ->
+                bundle.samples.firstOrNull()?.takeIf { it.success && it.rttMs != null }?.let { bundle.node to it }
+            }
+            scannedTcpCount += batch.size
+            batchCount++
+        }
+        val rankedReachable = quickReachable.distinctBy { it.first.fingerprint }
+            .sortedWith(
+                compareBy<Pair<ParsedNode, HealthChecker.ProbeSample>> { it.second.rttMs ?: Int.MAX_VALUE }
+                    .thenBy { it.second.dnsMs ?: Int.MAX_VALUE }
+            )
 
-        if (quickReachable.isEmpty()) {
+        if (rankedReachable.isEmpty()) {
             val reserve = diverseShortlist(compatibleUdp, cap).map { udpFallback(it) }
             val warning = if (reserve.isNotEmpty()) {
                 "No TCP endpoint passed the quick check. UDP/QUIC nodes were kept as unverified alternatives; the previous working list should not be treated as broken."
@@ -87,14 +107,14 @@ class FastNodeSelector(
             }
             return@coroutineScope NodeSelectionResult(
                 selected = reserve,
-                summary = "Quick scan: 0/${shortlist.size} locally compatible TCP endpoints reachable; ${unsupportedSampled} sampled config(s) unsupported; found ${reserve.size} UDP/QUIC fallback candidate(s).",
+                summary = "Quick scan: 0/${scannedTcpCount} locally compatible TCP endpoints reachable from ${compatibleTcp.size}; ${unsupportedSampled} sampled config(s) unsupported; found ${reserve.size} UDP/QUIC fallback candidate(s).",
                 warning = warning
             )
         }
 
         // Re-test more than the final cap so one transient failure does not leave fewer than
         // 30 entries when other candidates are available.
-        val confirmPool = quickReachable.take(60).map { it.first }
+        val confirmPool = rankedReachable.take(60).map { it.first }
         val confirmed = probeAll(
             nodes = confirmPool,
             samples = 2,
@@ -118,7 +138,7 @@ class FastNodeSelector(
             }
             return@coroutineScope NodeSelectionResult(
                 selected = reserve,
-                summary = "Confirmation: 0/${confirmPool.size} TCP endpoints passed; ${unsupportedSampled} sampled config(s) unsupported; found ${reserve.size} UDP/QUIC fallback candidate(s).",
+                summary = "Confirmation: 0/${confirmPool.size} TCP endpoints passed after scanning ${scannedTcpCount}/${compatibleTcp.size}; ${unsupportedSampled} sampled config(s) unsupported; found ${reserve.size} UDP/QUIC fallback candidate(s).",
                 warning = warning
             )
         }
@@ -132,7 +152,7 @@ class FastNodeSelector(
         } else ""
         NodeSelectionResult(
             selected = selected.take(cap),
-            summary = "Scanned ${shortlist.size}/${tcpNodes.size} TCP candidates; ${unsupportedSampled} unsupported sampled config(s) skipped; confirmed ${rankedTcp.size}; top-ranked ${rankedTcp.size} plus ${udpReserve.size} UDP/QUIC fallback candidate(s).$udpNote"
+            summary = "Scanned ${scannedTcpCount}/${compatibleTcp.size} Concord-compatible TCP candidates (${tcpNodes.size} TCP candidates total); ${unsupportedSampled} unsupported sampled config(s) skipped; confirmed ${rankedTcp.size}; top-ranked ${rankedTcp.size} plus ${udpReserve.size} UDP/QUIC fallback candidate(s).$udpNote"
         )
     }
 

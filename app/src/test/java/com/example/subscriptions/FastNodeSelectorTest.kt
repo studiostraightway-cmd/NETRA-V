@@ -40,7 +40,41 @@ class FastNodeSelectorTest {
         assertTrue(result.selected.zipWithNext().all { (a, b) ->
             (a.latencyMs ?: Int.MAX_VALUE) <= (b.latencyMs ?: Int.MAX_VALUE)
         })
-        assertTrue(result.summary.contains("maximum 30"))
+        assertTrue(result.summary.contains("maximum 30 per source"))
+    }
+
+    @Test
+    fun expandsToNextEvenlySampledBatchWhenFirstBatchFindsTooFewReachableNodes() = runBlocking {
+        val candidates = (1..5).map { index ->
+            ParsedNode(
+                name = "Sparse candidate $index",
+                protocol = ProtocolType.VLESS,
+                host = "sparse-$index.example",
+                port = 8_000 + index,
+                credential = "123e4567-e89b-12d3-a456-426614174000",
+                rawConfig = "vless://123e4567-e89b-12d3-a456-426614174000@sparse-$index.example:${8_000 + index}?security=tls&sni=cdn.example",
+                countryCode = "DE",
+                fingerprint = "sparse-$index"
+            )
+        }
+        val selector = FastNodeSelector(
+            maxActivePerSource = 1,
+            maxScanCandidates = 1,
+            tcpProbe = { _, port, _ ->
+                if (port == 8_004) {
+                    HealthChecker.ProbeSample(success = true, rttMs = 12, dnsMs = 2)
+                } else {
+                    HealthChecker.ProbeSample(success = false, rttMs = null, error = "blocked")
+                }
+            }
+        )
+
+        val result = selector.select(candidates)
+
+        assertEquals(1, result.selected.size)
+        assertEquals("Sparse candidate 4", result.selected.single().node.name)
+        assertTrue(result.selected.single().wasTested)
+        assertTrue(result.summary.contains("Scanned 3/5"))
     }
 
     @Test
