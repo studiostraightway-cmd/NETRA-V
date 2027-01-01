@@ -2,7 +2,7 @@ package com.example.configuration
 
 import androidx.room.withTransaction
 import com.example.security.LogRedactor
-import com.example.security.SecureStorage
+import com.example.security.SecureStoragePort
 import com.example.storage.ConfigurationEntity
 import com.example.storage.ExcludedServerEntity
 import com.example.storage.ServerEntity
@@ -21,7 +21,7 @@ import kotlinx.coroutines.withContext
  */
 class ConfigRepository(
     private val db: YaldaDatabase,
-    private val secureStorage: SecureStorage
+    private val secureStorage: SecureStoragePort
 ) {
     companion object {
         const val MAX_CONFIG_BYTES = 5 * 1024 * 1024
