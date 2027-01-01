@@ -217,14 +217,38 @@ class FastNodeSelector(
     private fun diverseShortlist(nodes: List<ParsedNode>, limit: Int): List<ParsedNode> {
         if (nodes.size <= limit) return nodes
         val buckets = nodes.groupBy { "${it.protocol.name}:${it.countryCode}" }
-            .values.map { it.toMutableList() }
+        val total = nodes.size.toDouble()
+        val allocations = buckets.mapValues { (_, bucket) ->
+            val exact = limit * bucket.size / total
+            exact.toInt() to (exact - exact.toInt())
+        }
+        val targets = allocations.mapValues { it.value.first }.toMutableMap()
+        var remaining = limit - targets.values.sum()
+        allocations.entries
+            .sortedByDescending { it.value.second }
+            .forEach { entry ->
+                if (remaining > 0) {
+                    targets[entry.key] = (targets[entry.key] ?: 0) + 1
+                    remaining--
+                }
+            }
+
         val result = ArrayList<ParsedNode>(limit)
-        while (result.size < limit && buckets.any { it.isNotEmpty() }) {
-            for (bucket in buckets) {
-                if (result.size >= limit) break
-                if (bucket.isNotEmpty()) result += bucket.removeAt(0)
+        for ((key, bucket) in buckets) {
+            val count = (targets[key] ?: 0).coerceIn(0, bucket.size)
+            if (count == 0) continue
+            if (count == bucket.size) {
+                result.addAll(bucket)
+            } else {
+                // Evenly sample within a very large single protocol/country bucket so that
+                // late entries are not ignored just because the feed is ordered by provider.
+                val step = bucket.size.toDouble() / count
+                repeat(count) { index ->
+                    val selectedIndex = ((index + 0.5) * step).toInt().coerceIn(0, bucket.lastIndex)
+                    result += bucket[selectedIndex]
+                }
             }
         }
-        return result
+        return result.take(limit)
     }
 }

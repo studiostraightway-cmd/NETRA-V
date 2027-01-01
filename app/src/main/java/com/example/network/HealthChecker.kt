@@ -148,15 +148,21 @@ class HealthChecker(
     suspend fun probeBatch(
         servers: List<ServerEntity>,
         maxConcurrency: Int = 5,
-        onProgress: ((done: Int, total: Int) -> Unit)? = null
+        onProgress: ((done: Int, total: Int) -> Unit)? = null,
+        samples: Int = 3,
+        timeoutMs: Int = 2_500
     ): Map<Long, HealthMeasurement> = coroutineScope {
-        val semaphore = Semaphore(maxConcurrency.coerceIn(1, 8))
+        val semaphore = Semaphore(maxConcurrency.coerceIn(1, 24))
         var completed = 0
         val lock = Any()
         servers.map { server ->
             async {
                 semaphore.withPermit {
-                    val m = probeServer(server)
+                    val m = probeServer(
+                        server,
+                        samples = samples.coerceIn(1, 3),
+                        timeoutMs = timeoutMs.coerceIn(500, 5_000)
+                    )
                     val snapshot = synchronized(lock) { ++completed }
                     onProgress?.invoke(snapshot, servers.size)
                     server.id to m

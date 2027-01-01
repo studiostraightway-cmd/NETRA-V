@@ -44,6 +44,41 @@ class FastNodeSelectorTest {
     }
 
     @Test
+    fun samplesEvenlyAcrossLargeSingleProtocolCountryBucket() = runBlocking {
+        val candidates = (1..1_000).map { index ->
+            ParsedNode(
+                name = "TCP node $index",
+                protocol = ProtocolType.VLESS,
+                host = "edge-$index.example",
+                port = 2_000 + index,
+                credential = "123e4567-e89b-12d3-a456-426614174000",
+                rawConfig = "vless://edge-$index",
+                countryCode = "DE",
+                fingerprint = "single-bucket-$index"
+            )
+        }
+        val selector = FastNodeSelector(
+            maxScanCandidates = 240,
+            tcpProbe = { _, port, _ ->
+                val index = port - 2_000
+                HealthChecker.ProbeSample(
+                    success = true,
+                    rttMs = kotlin.math.abs(index - 950) + 1,
+                    dnsMs = 5
+                )
+            }
+        )
+
+        val result = selector.select(candidates)
+
+        assertEquals(30, result.selected.size)
+        assertTrue(result.selected.any {
+            it.node.name.substringAfterLast(" ").toIntOrNull()?.let { index -> index in 930..970 } == true
+        })
+        assertTrue(result.summary.contains("Scanned 240/1000"))
+    }
+
+    @Test
     fun retainsUdpQuicAsUnverifiedFallbackInsteadOfFailingThemWithTcpProbe() = runBlocking {
         val candidates = (1..40).map { index ->
             ParsedNode(

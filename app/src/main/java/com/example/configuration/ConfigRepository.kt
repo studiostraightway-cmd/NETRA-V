@@ -6,10 +6,9 @@ import com.example.security.SecureStorage
 import com.example.storage.ConfigurationEntity
 import com.example.storage.ExcludedServerEntity
 import com.example.storage.ServerEntity
+import com.example.storage.ServerHealthEntity
 import com.example.storage.SourceEntity
 import com.example.storage.YaldaDatabase
-import com.example.configuration.NodeSelectionResult
-import com.example.configuration.SelectedNode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOn
@@ -206,7 +205,11 @@ class ConfigRepository(
         // Only probe after the source update passes anomaly protection. This avoids spending
         // time on suspicious feeds and keeps the previous last-known-good source untouched.
         val existingBeforeSelection = db.serverDao().getBySource(sourceId)
-        val selection = nodeSelector?.invoke(availableNodes)
+        val selection = nodeSelector?.let { selector ->
+            // Grouping, sampling and ranking a very large feed is CPU work; never do it on
+            // the Android UI dispatcher. Individual DNS/socket probes switch to Dispatchers.IO.
+            withContext(Dispatchers.Default) { selector(availableNodes) }
+        }
         val lastKnownGood = if (selection?.warning != null) {
             existingBeforeSelection.filter {
                 it.isLastSuccessful || it.healthStatus == "HEALTHY"
@@ -328,9 +331,26 @@ class ConfigRepository(
                         else -> updated
                     }
                     db.serverDao().update(withHealth)
+                    if (probe?.wasTested == true) {
+                        db.serverHealthDao().insert(
+                            ServerHealthEntity(
+                                serverId = existing.id,
+                                status = probe.healthStatus,
+                                latencyMs = probe.latencyMs,
+                                jitterMs = probe.jitterMs,
+                                packetLossPct = probe.packetLossPct,
+                                dnsMs = probe.dnsMs,
+                                downloadMbps = null,
+                                uploadMbps = null,
+                                success = probe.successRate > 0f,
+                                errorReason = probe.rationale,
+                                testedAt = probe.testedAt
+                            )
+                        )
+                    }
                 } else {
                     val health = probe
-                    db.serverDao().insertIgnore(
+                    val insertedId = db.serverDao().insertIgnore(
                         ServerEntity(
                             sourceId = sourceId,
                             fingerprint = node.fingerprint,
@@ -356,6 +376,23 @@ class ConfigRepository(
                             lastTestedAt = health?.testedAt ?: 0L
                         )
                     )
+                    if (insertedId > 0 && health?.wasTested == true) {
+                        db.serverHealthDao().insert(
+                            ServerHealthEntity(
+                                serverId = insertedId,
+                                status = health.healthStatus,
+                                latencyMs = health.latencyMs,
+                                jitterMs = health.jitterMs,
+                                packetLossPct = health.packetLossPct,
+                                dnsMs = health.dnsMs,
+                                downloadMbps = null,
+                                uploadMbps = null,
+                                success = health.successRate > 0f,
+                                errorReason = health.rationale,
+                                testedAt = health.testedAt
+                            )
+                        )
+                    }
                 }
             }
 

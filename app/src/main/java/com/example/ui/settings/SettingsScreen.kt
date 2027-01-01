@@ -379,7 +379,9 @@ fun SettingsScreen(
                                     weightSpeed = 0f,
                                     weightHistory = 10f,
                                     autoReconnect = true,
-                                    killSwitchEnabled = true
+                                    killSwitchEnabled = true,
+                                    dnsProtectionEnabled = true,
+                                    ipv6Policy = "BLOCK"
                                 )
                             }
                         },
