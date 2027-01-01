@@ -478,9 +478,9 @@ fun SettingsScreen(
                 }
                 Text(
                     if (strings.isRtl) {
-                        "این گزینه فقط ClientHello اتصال‌های TLS سازگار را تغییر می‌دهد و باید با پیکربندی سرور سازگار باشد؛ SNI، IP یا هویت را جعل نمی‌کند. در حالت خودکار، fingerprint کانفیگ حفظ می‌شود."
+                        "این گزینه فقط ClientHello اتصال‌های TLS معمولی را تغییر می‌دهد؛ در اتصال‌های REALITY، Concord این انتخاب را اعمال نمی‌کند. SNI، IP یا هویت را جعل نمی‌کند. در حالت خودکار، fingerprint کانفیگ حفظ می‌شود."
                     } else {
-                        "This changes only the ClientHello fingerprint for compatible TLS nodes and must match the server configuration. It does not forge SNI, IP or identity. Auto preserves the profile setting."
+                        "This changes only the ClientHello fingerprint for ordinary TLS nodes. Concord does not apply this override to REALITY connections. It does not forge SNI, IP or identity. Auto preserves the profile setting."
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant

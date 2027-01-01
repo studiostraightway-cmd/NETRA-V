@@ -344,9 +344,11 @@ object ClashRuntimeConfigBuilder {
         if (type !in allowed || proxy.optString("server").isBlank() || proxy.optInt("port", -1) !in 1..65535) {
             return Result.Failure("Proxy record is incomplete or uses a protocol not supported by this runtime profile.")
         }
-        val tlsEnabled = proxy.optBoolean("tls", false) ||
-            proxy.has("reality-opts") ||
-            type in setOf("trojan", "hysteria", "hysteria2", "tuic", "anytls")
+        val hasReality = proxy.has("reality-opts")
+        val tlsEnabled = !hasReality && (
+            proxy.optBoolean("tls", false) ||
+                type in setOf("trojan", "hysteria", "hysteria2", "tuic", "anytls")
+            )
         if (tlsEnabled && fingerprint != null) proxy.put("client-fingerprint", fingerprint)
         proxy.put("name", name)
         val profile = JSONObject()
@@ -447,12 +449,14 @@ object ClashRuntimeConfigBuilder {
             }
         }
         val finalProxyLines = normalizedLines.toMutableList()
-        val tlsEnabled = proxyType in setOf("trojan", "hysteria", "hysteria2", "tuic", "anytls") ||
-            lines.any { line ->
-                val key = rootKey(line)
-                key == "reality-opts" || key == "ech-opts" || key == "shadow-tls-opts" ||
-                    (key == "tls" && line.substringAfter(':').trim().equals("true", ignoreCase = true))
-            }
+        val tlsEnabled = !yamlReality && (
+            proxyType in setOf("trojan", "hysteria", "hysteria2", "tuic", "anytls") ||
+                lines.any { line ->
+                    val key = rootKey(line)
+                    key == "ech-opts" || key == "shadow-tls-opts" ||
+                        (key == "tls" && line.substringAfter(':').trim().equals("true", ignoreCase = true))
+                }
+            )
         if (tlsEnabled && fingerprint != null) {
             val existingFingerprint = lines.indexOfFirst { rootKey(it) == "client-fingerprint" }
             if (existingFingerprint >= 0) {

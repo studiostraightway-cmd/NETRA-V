@@ -97,7 +97,7 @@ class ClashRuntimeConfigBuilderTest {
             }
         """.trimIndent()
 
-        val proxy = proxy(build(raw))
+        val proxy = proxy(build(raw, tlsClientFingerprint = "CHROME120"))
         assertEquals("vless", proxy.getString("type"))
         assertEquals(443, proxy.getInt("port"))
         assertEquals("xtls-rprx-vision", proxy.getString("flow"))
