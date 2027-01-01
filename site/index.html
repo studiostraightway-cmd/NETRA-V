@@ -35,7 +35,7 @@ footer{display:flex;justify-content:space-between;gap:14px;flex-wrap:wrap;color:
 <div class="stat"><span>گره‌های منتخب</span><strong id="selected">—</strong></div><div class="stat"><span>بررسی‌شده از نظر TCP</span><strong id="tested">—</strong></div><div class="stat"><span>پاسخ‌گو در بررسی اولیه</span><strong id="reachable">—</strong></div><div class="stat"><span>ذخیره UDP/QUIC بدون تست TCP</span><strong id="udp">—</strong></div></section>
 <section class="panel"><h2>وضعیت آخرین پالایش</h2><p class="muted" id="generated">اطلاعات هنوز منتشر نشده است.</p><div class="bar"><i id="healthBar"></i></div><p class="muted" id="scoreText" style="margin-top:10px"></p></section>
 <section class="panel"><h2>منابع و شفافیت</h2><p class="muted">گره‌ها از فهرست‌های عمومی اشخاص و پروژه‌های ثالث گردآوری شده‌اند. برند و فرایند پالایش متعلق به NETRA است، اما زیرساخت خروجی این گره‌ها تحت مالکیت یا مدیریت NETRA نیست.</p><div class="sources" id="sourceList"></div>
-<div class="notice">امتیاز این صفحه از یک runner عمومی GitHub به دست می‌آید و فقط فیلتر مقدماتی است؛ این عدد معادل سرعت دانلود، کیفیت IP خروجی، عبور موفق از فیلتر، امنیت یا نتیجه روی اینترنت شما نیست. رتبه‌بندی نهایی باید در خود دستگاه و با اتصال واقعی Concord انجام شود.</div></section>
+<div class="notice">بررسی TCP این صفحه از runner عمومی GitHub انجام می‌شود و فقط فیلتر مقدماتی است؛ این نتایج معادل سرعت دانلود، کیفیت IP خروجی، احراز هویت پروتکل، امنیت یا نتیجه روی اینترنت شما نیستند. رتبه‌بندی نهایی باید در خود دستگاه و با اتصال واقعی Concord انجام شود.</div></section>
 <footer><span>NETRA Select · نسخه 1.0</span><span>بدون حساب کاربری، بدون ردیاب، بدون سرویس پولی</span></footer>
 </main>
 <script>
@@ -48,7 +48,7 @@ document.getElementById('reachable').textContent=fmt(data.tcp_reachable_first_pa
 document.getElementById('udp').textContent=fmt(data.udp_quic_unverified);
 const date=new Date(data.generated_at);
 document.getElementById('generated').textContent='آخرین اجرا: '+date.toLocaleString('fa-IR')+' · Clash: '+fmt(data.selected_yaml)+' · URI: '+fmt(data.selected_uri);
-if(data.average_runner_score!==null){document.getElementById('scoreText').textContent='میانگین امتیاز مقدماتی runner: '+fmt(data.average_runner_score)+' از 100';document.getElementById('healthBar').style.width=Math.max(0,Math.min(100,data.average_runner_score))+'%'}
-const list=document.getElementById('sourceList');(data.sources_used||[]).forEach(item=>{const a=document.createElement('a');a.href=item.url;a.target='_blank';a.rel='noopener noreferrer';a.textContent=item.name+' · '+fmt(item.parsed);list.appendChild(a)})
+document.getElementById('scanNote').textContent='نمونه‌برداری متوازن از '+fmt(data.candidate_count_before_sampling)+' ورودی؛ '+fmt(data.tcp_confirmed)+' گزینه در آزمون TCP تأیید مجدد شدند. این تأیید، اتصال واقعی VPN نیست.';
+const list=document.getElementById('sourceList');(data.sources_used||[]).forEach(item=>{const a=document.createElement('a');a.href=item.url;a.target='_blank';a.rel='noopener noreferrer';a.textContent=item.name+' · منتخب '+fmt(item.selected)+' از '+fmt(item.parsed);list.appendChild(a)})
 }).catch(()=>{document.getElementById('liveStatus').textContent='در انتظار اجرای پالایش';document.getElementById('generated').textContent='پس از فعال‌سازی GitHub Pages و اجرای workflow، آمار در این قسمت نمایش داده می‌شود.'});
 </script></body></html>
