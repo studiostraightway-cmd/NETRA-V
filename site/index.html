@@ -17,7 +17,6 @@ h1{font-size:clamp(32px,6vw,58px);line-height:1.25;margin:12px 0 16px;letter-spa
 .grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:38px 0 24px}.stat,.panel{background:linear-gradient(145deg,#13223aeb,#0d182aeb);border:1px solid var(--line);border-radius:20px}
 .stat{padding:19px}.stat span{display:block;color:var(--muted);font-size:12px}.stat strong{display:block;font-size:28px;font-weight:800;direction:ltr;text-align:right;margin-top:4px}
 .panel{padding:22px;margin-top:14px}.panel h2{margin:0 0 8px;font-size:19px}.muted{color:var(--muted);font-size:13px;margin:0}
-.bar{height:8px;border-radius:20px;background:#233653;margin-top:17px;overflow:hidden}.bar i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--accent),var(--accent2));border-radius:20px;transition:width .4s ease}
 .sources{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px}.sources a{font-size:12px;text-decoration:none;padding:5px 11px;border:1px solid var(--line);border-radius:99px;color:#c9d8ee;background:#0b1628}
 .notice{border-right:3px solid var(--accent2);padding:10px 14px;background:#171c35;border-radius:10px;color:#c8d0e7;font-size:13px;margin-top:18px}
 footer{display:flex;justify-content:space-between;gap:14px;flex-wrap:wrap;color:#7f93b0;font-size:12px;margin-top:30px}
@@ -33,7 +32,7 @@ footer{display:flex;justify-content:space-between;gap:14px;flex-wrap:wrap;color:
 <div class="actions"><a class="btn primary" href="./feeds/netra-select.yaml">دریافت فهرست Clash ↓</a><a class="btn" href="./feeds/netra-select.txt">دریافت فهرست URI ↓</a></div></section>
 <section class="grid" aria-label="آمار پالایش">
 <div class="stat"><span>گره‌های منتخب</span><strong id="selected">—</strong></div><div class="stat"><span>بررسی‌شده از نظر TCP</span><strong id="tested">—</strong></div><div class="stat"><span>پاسخ‌گو در بررسی اولیه</span><strong id="reachable">—</strong></div><div class="stat"><span>ذخیره UDP/QUIC بدون تست TCP</span><strong id="udp">—</strong></div></section>
-<section class="panel"><h2>وضعیت آخرین پالایش</h2><p class="muted" id="generated">اطلاعات هنوز منتشر نشده است.</p><div class="bar"><i id="healthBar"></i></div><p class="muted" id="scoreText" style="margin-top:10px"></p></section>
+<section class="panel"><h2>وضعیت آخرین پالایش</h2><p class="muted" id="generated">اطلاعات هنوز منتشر نشده است.</p><p class="muted" id="scoreText" style="margin-top:10px"></p></section>
 <section class="panel"><h2>منابع و شفافیت</h2><p class="muted">گره‌ها از فهرست‌های عمومی اشخاص و پروژه‌های ثالث گردآوری شده‌اند. برند و فرایند پالایش متعلق به NETRA است، اما زیرساخت خروجی این گره‌ها تحت مالکیت یا مدیریت NETRA نیست.</p><div class="sources" id="sourceList"></div>
 <div class="notice">بررسی TCP این صفحه از runner عمومی GitHub انجام می‌شود و فقط فیلتر مقدماتی است؛ این نتایج معادل سرعت دانلود، کیفیت IP خروجی، احراز هویت پروتکل، امنیت یا نتیجه روی اینترنت شما نیستند. رتبه‌بندی نهایی باید در خود دستگاه و با اتصال واقعی Concord انجام شود.</div></section>
 <footer><span>NETRA Select · نسخه 1.0</span><span>بدون حساب کاربری، بدون ردیاب، بدون سرویس پولی</span></footer>
@@ -48,7 +47,7 @@ document.getElementById('reachable').textContent=fmt(data.tcp_reachable_first_pa
 document.getElementById('udp').textContent=fmt(data.udp_quic_unverified);
 const date=new Date(data.generated_at);
 document.getElementById('generated').textContent='آخرین اجرا: '+date.toLocaleString('fa-IR')+' · Clash: '+fmt(data.selected_yaml)+' · URI: '+fmt(data.selected_uri);
-document.getElementById('scanNote').textContent='نمونه‌برداری متوازن از '+fmt(data.candidate_count_before_sampling)+' ورودی؛ '+fmt(data.tcp_confirmed)+' گزینه در آزمون TCP تأیید مجدد شدند. این تأیید، اتصال واقعی VPN نیست.';
+document.getElementById('scanNote').textContent='دریافت اولیه: '+fmt(data.candidate_count_before_sampling)+' · پس از توازن منابع و حذف تکراری: '+fmt(data.candidate_count)+' · نمونه TCP: '+fmt(data.tcp_candidates_sampled)+' · تأیید مجدد TCP: '+fmt(data.tcp_confirmed)+'. این تأیید، اتصال واقعی VPN نیست.';
 const list=document.getElementById('sourceList');(data.sources_used||[]).forEach(item=>{const a=document.createElement('a');a.href=item.url;a.target='_blank';a.rel='noopener noreferrer';a.textContent=item.name+' · منتخب '+fmt(item.selected)+' از '+fmt(item.parsed);list.appendChild(a)})
 }).catch(()=>{document.getElementById('liveStatus').textContent='در انتظار اجرای پالایش';document.getElementById('generated').textContent='پس از فعال‌سازی GitHub Pages و اجرای workflow، آمار در این قسمت نمایش داده می‌شود.'});
 </script></body></html>
