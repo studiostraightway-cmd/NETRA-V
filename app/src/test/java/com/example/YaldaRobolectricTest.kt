@@ -8,7 +8,6 @@ import androidx.compose.ui.test.performClick
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.configuration.ConfigRepository
-import com.example.security.SecureStorage
 import com.example.security.SecureStoragePort
 import com.example.subscriptions.DefaultSources
 import com.example.storage.AppSettingsEntity
@@ -190,7 +189,7 @@ class YaldaRobolectricTest {
 
     @Test
     fun backupManager_persistsProxyPorts() = runBlocking {
-        val bm = BackupManager(db, SecureStorage(context))
+        val bm = BackupManager(db, TestSecureStorage())
         db.appSettingsDao().upsert(AppSettingsEntity(socksPort = 1089, httpPort = 8089))
         val json = bm.exportBackupJson(includeSecrets = false)
         db.appSettingsDao().upsert(AppSettingsEntity(socksPort = 1080, httpPort = 8080))
