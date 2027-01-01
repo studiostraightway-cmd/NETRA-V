@@ -109,13 +109,14 @@ class ClashRuntimeConfigBuilderTest {
     @Test
     fun convertsVlessXhttpUriAndAppliesTlsClientFingerprint() {
         val uri = "vless://123e4567-e89b-12d3-a456-426614174000@node.example:443" +
-            "?security=tls&sni=cdn.example&type=xhttp&path=%2Fedge&host=cdn.example&mode=auto"
+            "?security=tls&sni=cdn.example&type=xhttp&path=%2Fedge&host=cdn.example&mode=packet-up"
         val result = build(uri, tlsClientFingerprint = "CHROME120")
         assertTrue("Expected XHTTP profile, got $result", result is ClashRuntimeConfigBuilder.Result.Success)
         val profile = JSONObject((result as ClashRuntimeConfigBuilder.Result.Success).profileYaml)
         val proxy = profile.getJSONArray("proxies").getJSONObject(0)
         assertEquals("xhttp", proxy.getString("network"))
         assertEquals("/edge", proxy.getJSONObject("xhttp-opts").getString("path"))
+        assertEquals("packet-up", proxy.getJSONObject("xhttp-opts").getString("mode"))
         assertEquals("chrome120", proxy.getString("client-fingerprint"))
     }
 

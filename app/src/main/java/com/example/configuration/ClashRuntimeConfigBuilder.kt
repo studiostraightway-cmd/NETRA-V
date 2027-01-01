@@ -109,7 +109,7 @@ object ClashRuntimeConfigBuilder {
                 val network = (query["type"] ?: query["net"] ?: "tcp").lowercase()
                 if (security == "reality" && network !in setOf("tcp", "raw", "grpc", "xhttp")) return null
                 if (applyTransport(result, network,
-                        (query["servicename"] ?: query["path"]).orEmpty(), query["host"].orEmpty()) != null) return null
+                        (query["servicename"] ?: query["path"]).orEmpty(), query["host"].orEmpty(), query["mode"]) != null) return null
                 result
             }
             "trojan" -> {
@@ -122,7 +122,7 @@ object ClashRuntimeConfigBuilder {
                     result.put("skip-cert-verify", true)
                 }
                 if (applyTransport(result, query["type"] ?: query["net"] ?: "tcp",
-                        query["path"].orEmpty(), query["host"].orEmpty()) != null) return null
+                        query["path"].orEmpty(), query["host"].orEmpty(), query["mode"]) != null) return null
                 result
             }
             "ss" -> {
@@ -178,7 +178,8 @@ object ClashRuntimeConfigBuilder {
         proxy: JSONObject,
         rawNetwork: String,
         path: String,
-        hostHeader: String
+        hostHeader: String,
+        xhttpMode: String? = null
     ): String? {
         val network = rawNetwork.trim().lowercase().ifBlank { "tcp" }
         return when (network) {
@@ -204,6 +205,7 @@ object ClashRuntimeConfigBuilder {
                 val options = JSONObject()
                     .put("path", path.ifBlank { "/" })
                     .put("host", hostHeader)
+                xhttpMode?.takeIf { it.isNotBlank() }?.let { options.put("mode", it) }
                 proxy.put("network", "xhttp").put("xhttp-opts", options)
                 null
             }
@@ -429,7 +431,7 @@ object ClashRuntimeConfigBuilder {
             return Result.Failure("Unsupported stream transport '$proxyNetwork' for $proxyType in the current Concord profile builder.")
         }
         if (proxyType == "vless" && yamlReality && proxyNetwork !in setOf("tcp", "raw", "grpc", "xhttp")) {
-            return Result.Failure("VLESS REALITY supports only RAW/TCP or gRPC in this runtime; WebSocket and other transports are rejected.")
+            return Result.Failure("VLESS REALITY supports RAW/TCP, gRPC or XHTTP in this runtime; WebSocket and other transports are rejected.")
         }
         val secondEntry = lines.drop(first + 1).any { line ->
             line.trimStart().startsWith("-") && line.indexOfFirst { !it.isWhitespace() }.coerceAtLeast(0) == entryIndent
