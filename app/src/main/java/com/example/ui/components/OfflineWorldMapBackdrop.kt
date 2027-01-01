@@ -39,14 +39,15 @@ fun OfflineWorldMapBackdrop(
         val all = if (selectedServer != null && servers.none { it.id == selectedServer.id }) {
             servers + selectedServer
         } else servers
-        all.groupBy { it.countryCode.uppercase() }
-            .mapNotNull { (_, countryNodes) ->
-                val chosen = countryNodes.firstOrNull { it.id == selectedServer?.id } ?: countryNodes.first()
-                val point = ServerMapLocationResolver.resolve(chosen) ?: return@mapNotNull null
+        all.mapNotNull { node ->
+            ServerMapLocationResolver.resolve(node)?.let { node to it }
+        }.groupBy { (_, point) -> point.latitude to point.longitude }
+            .map { (_, mappedNodes) ->
+                val chosen = mappedNodes.firstOrNull { it.first.id == selectedServer?.id } ?: mappedNodes.first()
                 Marker(
-                    point = point,
-                    count = countryNodes.size,
-                    selected = countryNodes.any { it.id == selectedServer?.id }
+                    point = chosen.second,
+                    count = mappedNodes.size,
+                    selected = mappedNodes.any { it.first.id == selectedServer?.id }
                 )
             }
     }
@@ -87,7 +88,7 @@ fun OfflineWorldMapBackdrop(
                 for (lat in listOf(-60f, -30f, 0f, 30f, 60f)) {
                     val y = mapTop + ((90f - lat) / 180f) * mapHeight
                     drawLine(
-                        color = Color.White.copy(alpha = 0.055f),
+                        color = landTint.copy(alpha = 0.11f),
                         start = Offset(mapLeft, y),
                         end = Offset(mapLeft + mapWidth, y),
                         strokeWidth = gridStroke.width
@@ -96,7 +97,7 @@ fun OfflineWorldMapBackdrop(
                 for (lon in listOf(-120f, -60f, 0f, 60f, 120f)) {
                     val x = mapLeft + ((lon + 180f) / 360f) * mapWidth
                     drawLine(
-                        color = Color.White.copy(alpha = 0.045f),
+                        color = landTint.copy(alpha = 0.085f),
                         start = Offset(x, mapTop),
                         end = Offset(x, mapTop + mapHeight),
                         strokeWidth = gridStroke.width
