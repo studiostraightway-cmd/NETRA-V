@@ -103,7 +103,7 @@ fun ServersScreen(
     val protocols by remember(servers) {
         derivedStateOf { servers.map { it.protocol }.distinct().sorted() }
     }
-    val filtered by remember(servers, search, countryFilter, protocolFilter, sortByPing) {
+    val filtered by remember(servers, search, countryFilter, protocolFilter, sortByPing, onlyUnreachable) {
         derivedStateOf {
             servers.filter { s ->
                 val matchesSearch = search.isBlank() ||
@@ -559,9 +559,7 @@ private fun CountrySectionHeader(
                 }
             }
             Text(
-                if (serverCount == 1) {
-                    if (countryCode == "UN") "1" else "1"
-                } else serverCount.toString(),
+                serverCount.toString(),
                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                 color = MaterialTheme.colorScheme.primary
             )
