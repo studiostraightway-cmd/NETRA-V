@@ -216,3 +216,16 @@ data class DiagnosticReportEntity(
     val detailsJson: String,
     val createdAt: Long = System.currentTimeMillis()
 )
+
+
+/**
+ * Per-device suppression list for nodes explicitly removed by the user.
+ * Fingerprints remain blocked when a subscription refreshes the same node.
+ */
+@Entity(tableName = "excluded_servers")
+data class ExcludedServerEntity(
+    @PrimaryKey val fingerprint: String,
+    val removedAt: Long = System.currentTimeMillis(),
+    val displayName: String = "",
+    val host: String = ""
+)
