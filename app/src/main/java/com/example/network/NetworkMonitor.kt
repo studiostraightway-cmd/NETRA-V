@@ -65,7 +65,13 @@ class NetworkMonitor(context: Context) {
         val prev = _state.value
         val next = readCurrentSnapshot()
         _state.value = next
-        if (prev.isConnected != next.isConnected || prev.transport != next.transport) {
+        if (
+            prev.isConnected != next.isConnected ||
+            prev.hasValidatedInternet != next.hasValidatedInternet ||
+            prev.transport != next.transport ||
+            prev.isMetered != next.isMetered ||
+            prev.isVpnActive != next.isVpnActive
+        ) {
             onTransitionCallback?.invoke(prev, next)
         }
     }

@@ -678,6 +678,11 @@ private fun BestLocationCard(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+            Text(
+                text = strings.bestLocationMetadataNote,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
 
             if (recommendation == null) {
                 Text(
@@ -802,7 +807,7 @@ private fun BestLocationCard(
             ) {
                 Button(
                     onClick = onFindBest,
-                    enabled = !isProbing && network.isConnected,
+                    enabled = !isProbing && network.hasValidatedInternet,
                     modifier = Modifier.weight(1f).testTag("dashboard_find_best_location")
                 ) {
                     Text(if (isProbing) strings.bestLocationScanning else strings.bestLocationRefresh, maxLines = 1)
