@@ -259,6 +259,77 @@ fun SettingsScreen(
                 }
             }
 
+            // One-tap presets inspired by Proton profiles and competitor quick-connect workflows.
+            SectionHeader(if (strings.isRtl) "پروفایل‌های اتصال سریع" else "Quick Connection Profiles")
+            SettingsGroup {
+                Text(
+                    if (strings.isRtl) {
+                        "هر پروفایل فقط تنظیمات انتخاب سرور و محافظت همین برنامه را تغییر می‌دهد؛ ویژگی‌های وابسته به سرور اختصاصی را شبیه‌سازی نمی‌کند."
+                    } else {
+                        "Presets change NETRA's local server-selection and protection settings only; they do not simulate provider-owned server features."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilterChip(
+                        selected = false,
+                        onClick = {
+                            onUpdateSettings {
+                                it.copy(
+                                    weightStability = 15f,
+                                    weightLatency = 45f,
+                                    weightPacketLoss = 10f,
+                                    weightSpeed = 25f,
+                                    weightHistory = 5f
+                                )
+                            }
+                        },
+                        label = { Text(if (strings.isRtl) "سرعت" else "Speed") },
+                        modifier = Modifier.weight(1f).testTag("profile_speed")
+                    )
+                    FilterChip(
+                        selected = false,
+                        onClick = {
+                            onUpdateSettings {
+                                it.copy(
+                                    weightStability = 30f,
+                                    weightLatency = 25f,
+                                    weightPacketLoss = 20f,
+                                    weightSpeed = 15f,
+                                    weightHistory = 10f
+                                )
+                            }
+                        },
+                        label = { Text(if (strings.isRtl) "متعادل" else "Balanced") },
+                        modifier = Modifier.weight(1f).testTag("profile_balanced")
+                    )
+                    FilterChip(
+                        selected = false,
+                        onClick = {
+                            onUpdateSettings {
+                                it.copy(
+                                    weightStability = 40f,
+                                    weightLatency = 15f,
+                                    weightPacketLoss = 20f,
+                                    weightSpeed = 5f,
+                                    weightHistory = 20f,
+                                    autoReconnect = true,
+                                    killSwitchEnabled = true,
+                                    dnsProtectionEnabled = true,
+                                    ipv6Policy = "BLOCK"
+                                )
+                            }
+                        },
+                        label = { Text(if (strings.isRtl) "محافظت" else "Protection") },
+                        modifier = Modifier.weight(1f).testTag("profile_protection")
+                    )
+                }
+            }
+
             // Connection
             SectionHeader(strings.secConnection)
             SettingsGroup {
