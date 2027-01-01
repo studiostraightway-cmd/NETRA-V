@@ -421,6 +421,12 @@ fun SettingsScreen(
             SectionHeader(strings.secConnection)
             SettingsGroup {
                 ToggleRow(strings.autoConnect, settings.autoConnect) { v -> onUpdateSettings { it.copy(autoConnect = v) } }
+                Text(
+                    text = strings.autoConnectDescription,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 2.dp)
+                )
                 ToggleRow(strings.autoReconnect, settings.autoReconnect) { v -> onUpdateSettings { it.copy(autoReconnect = v) } }
                 ToggleRow(strings.smartSelection, settings.smartSelection) { v -> onUpdateSettings { it.copy(smartSelection = v) } }
                 WeightSlider(strings.connectionTimeout, settings.connectionTimeoutSec.toFloat(), 5f..60f, "s") { v ->

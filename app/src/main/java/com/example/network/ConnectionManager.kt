@@ -1,6 +1,7 @@
 package com.example.network
 
 import android.content.Context
+import android.net.VpnService
 import android.os.Build
 import com.example.configuration.ClashRuntimeConfigBuilder
 import com.example.configuration.ConfigRepository
@@ -81,6 +82,28 @@ class ConnectionManager(
             val settings = settingsProvider()
             lastSettings = settings
             val currentPhase = _state.value.phase
+
+            // Windscribe-like Auto-Secure: connect on a newly available network only
+            // after the user has already granted Android's VPN permission. Never launch
+            // a surprise permission dialog from a background network callback.
+            if (settings.autoConnect &&
+                currentPhase == ConnectionPhase.DISCONNECTED &&
+                !prev.isConnected && curr.isConnected
+            ) {
+                if (VpnService.prepare(context) == null) {
+                    scope.launch { connect(requestedServer = null, settings = settings) }
+                } else {
+                    _state.value = _state.value.copy(
+                        statusMessage = if (settings.languageCode.equals("fa", true)) {
+                            "برای اتصال خودکار، ابتدا یک بار اتصال دستی را تأیید کنید."
+                        } else {
+                            "Approve Android VPN permission once with a manual connection to enable Auto Connect."
+                        }
+                    )
+                }
+                return@start
+            }
+
             if (!settings.autoReconnect) return@start
             if (currentPhase == ConnectionPhase.CONNECTED && !curr.isConnected) {
                 triggerRecovery("Network lost (${prev.transport} -> NONE)", settings)
@@ -88,6 +111,27 @@ class ConnectionManager(
                 triggerRecovery("Network restored (${curr.transport}) — re-establishing tunnel", settings)
             } else if (currentPhase == ConnectionPhase.CONNECTED && prev.transport != curr.transport && curr.isConnected) {
                 triggerRecovery("Network switched (${prev.transport} -> ${curr.transport})", settings)
+            }
+        }
+
+        // Apply Auto Connect when the app starts with an internet connection,
+        // provided the one-time Android VPN approval has already been granted.
+        val initialSettings = settingsProvider()
+        val initialNetwork = networkMonitor.readCurrentSnapshot()
+        if (initialSettings.autoConnect &&
+            initialNetwork.isConnected &&
+            _state.value.phase == ConnectionPhase.DISCONNECTED
+        ) {
+            if (VpnService.prepare(context) == null) {
+                scope.launch { connect(requestedServer = null, settings = initialSettings) }
+            } else {
+                _state.value = _state.value.copy(
+                    statusMessage = if (initialSettings.languageCode.equals("fa", true)) {
+                        "برای اتصال خودکار، ابتدا یک بار اتصال دستی را تأیید کنید."
+                    } else {
+                        "Approve Android VPN permission once with a manual connection to enable Auto Connect."
+                    }
+                )
             }
         }
     }

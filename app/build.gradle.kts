@@ -27,8 +27,8 @@ android {
     minSdk = 24
     targetSdk = 36
     ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
-    versionCode = 9
-    versionName = "0.5.4"
+    versionCode = 10
+    versionName = "0.5.5"
     buildConfigField("String", "AUTH_BASE_URL", "\"$escapedAuthBaseUrl\"")
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

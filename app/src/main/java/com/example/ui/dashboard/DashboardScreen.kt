@@ -174,7 +174,7 @@ fun DashboardScreen(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "v1.2 • ${networkState.transport} • $sourceCount ${strings.navSources}",
+                        text = "v${com.example.BuildConfig.VERSION_NAME} • ${networkState.transport} • $sourceCount ${strings.navSources}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
