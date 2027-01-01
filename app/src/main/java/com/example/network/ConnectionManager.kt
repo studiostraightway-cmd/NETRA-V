@@ -243,7 +243,7 @@ class ConnectionManager(
             (settings.connectionTimeoutSec.coerceIn(5, 15) * 1000L)
         ) {
             var current = YaldaVpnService.serviceState.value
-            while (!(current.isRunning && current.tunFd >= 0) && current.lastError == null) {
+            while (!(current.isRunning && current.tunFd >= 0) && current.lastError == null && !cancelConnectRequested) {
                 delay(100L)
                 current = YaldaVpnService.serviceState.value
             }
@@ -407,6 +407,11 @@ class ConnectionManager(
     suspend fun disconnect(reason: String = "USER_DISCONNECT") {
         if (_state.value.phase in setOf(ConnectionPhase.CONNECTING, ConnectionPhase.RECOVERING)) {
             cancelConnectRequested = true
+            _state.value = _state.value.copy(
+                phase = ConnectionPhase.DISCONNECTING,
+                statusMessage = "Cancelling connection…",
+                lastError = null
+            )
         }
         mutex.withLock {
         recoveryJob?.cancel()
