@@ -96,6 +96,7 @@ fun ServersScreen(
     var speedTestConsentTarget by remember { mutableStateOf<ServerEntity?>(null) }
     var deleteTarget by remember { mutableStateOf<ServerEntity?>(null) }
     var onlyUnreachable by remember { mutableStateOf(false) }
+    var onlyTcpReachable by remember { mutableStateOf(false) }
 
     val countries by remember(servers) {
         derivedStateOf { servers.map { it.countryCode }.distinct().sorted() }
@@ -103,7 +104,7 @@ fun ServersScreen(
     val protocols by remember(servers) {
         derivedStateOf { servers.map { it.protocol }.distinct().sorted() }
     }
-    val filtered by remember(servers, search, countryFilter, protocolFilter, sortByPing, onlyUnreachable) {
+    val filtered by remember(servers, search, countryFilter, protocolFilter, sortByPing, onlyUnreachable, onlyTcpReachable) {
         derivedStateOf {
             servers.filter { s ->
                 val matchesSearch = search.isBlank() ||
@@ -113,7 +114,11 @@ fun ServersScreen(
                     s.protocol.contains(search, ignoreCase = true)
                 val matchesCountry = countryFilter == null || s.countryCode == countryFilter
                 val matchesProto = protocolFilter == null || s.protocol == protocolFilter
-                val matchesHealth = !onlyUnreachable || s.healthStatus.equals("UNREACHABLE", ignoreCase = true)
+                val matchesHealth = when {
+                    onlyUnreachable -> s.healthStatus.equals("UNREACHABLE", ignoreCase = true)
+                    onlyTcpReachable -> s.healthStatus.equals("HEALTHY", true) || s.healthStatus.equals("DEGRADED", true)
+                    else -> true
+                }
                 matchesSearch && matchesCountry && matchesProto && matchesHealth
             }.let { list ->
                 if (sortByPing) {
@@ -140,6 +145,18 @@ fun ServersScreen(
                 text = "${strings.serversTitle} (${servers.size})",
                 style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
                 color = MaterialTheme.colorScheme.onBackground
+            )
+            val tcpResponsive = servers.count { it.healthStatus.equals("HEALTHY", true) || it.healthStatus.equals("DEGRADED", true) }
+            val tcpFailed = servers.count { it.healthStatus.equals("UNREACHABLE", true) }
+            val untested = servers.count { it.healthStatus.equals("UNKNOWN", true) }
+            Text(
+                text = if (strings.isRtl) {
+                    "پاسخ TCP: $tcpResponsive  •  پاسخ نداد: $tcpFailed  •  تست‌نشده: $untested"
+                } else {
+                    "TCP reachable: $tcpResponsive  •  failed: $tcpFailed  •  untested: $untested"
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
             Spacer(Modifier.height(12.dp))
@@ -226,9 +243,23 @@ fun ServersScreen(
                 item {
                     FilterChip(
                         selected = onlyUnreachable,
-                        onClick = { onlyUnreachable = !onlyUnreachable },
+                        onClick = {
+                            onlyUnreachable = !onlyUnreachable
+                            if (onlyUnreachable) onlyTcpReachable = false
+                        },
                         label = { Text(if (strings.isRtl) "غیرقابل‌دسترسی" else "Unreachable only") },
                         modifier = Modifier.testTag("only_unreachable_filter")
+                    )
+                }
+                item {
+                    FilterChip(
+                        selected = onlyTcpReachable,
+                        onClick = {
+                            onlyTcpReachable = !onlyTcpReachable
+                            if (onlyTcpReachable) onlyUnreachable = false
+                        },
+                        label = { Text(if (strings.isRtl) "پاسخ‌گو در TCP" else "TCP reachable") },
+                        modifier = Modifier.testTag("only_tcp_reachable_filter")
                     )
                 }
                 item {
