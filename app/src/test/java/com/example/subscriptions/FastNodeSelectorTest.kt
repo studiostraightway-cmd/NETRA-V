@@ -21,7 +21,7 @@ class FastNodeSelectorTest {
                 host = "edge-$index.example",
                 port = 1_000 + index,
                 credential = "123e4567-e89b-12d3-a456-426614174000",
-                rawConfig = "vless://edge-$index",
+                rawConfig = "vless://123e4567-e89b-12d3-a456-426614174000@edge-$index.example:${2_000 + index}?encryption=none&security=tls&sni=cdn.example&type=grpc&serviceName=netra",
                 countryCode = if (index % 2 == 0) "DE" else "NL",
                 fingerprint = "tcp-$index"
             )
@@ -52,7 +52,7 @@ class FastNodeSelectorTest {
                 host = "edge-$index.example",
                 port = 2_000 + index,
                 credential = "123e4567-e89b-12d3-a456-426614174000",
-                rawConfig = "vless://edge-$index",
+                rawConfig = "vless://123e4567-e89b-12d3-a456-426614174000@edge-$index.example:${1_000 + index}?encryption=none&security=tls&sni=cdn.example&type=grpc&serviceName=netra",
                 countryCode = "DE",
                 fingerprint = "single-bucket-$index"
             )
@@ -79,6 +79,32 @@ class FastNodeSelectorTest {
     }
 
     @Test
+    fun unsupportedEngineTransportIsRemovedBeforeNetworkProbe() = runBlocking {
+        val unsupported = ParsedNode(
+            name = "Unsupported XHTTP",
+            protocol = ProtocolType.VLESS,
+            host = "edge.example",
+            port = 443,
+            credential = "123e4567-e89b-12d3-a456-426614174000",
+            tlsEnabled = true,
+            network = "xhttp",
+            rawConfig = "vless://123e4567-e89b-12d3-a456-426614174000@edge.example:443?security=tls&type=xhttp",
+            fingerprint = "unsupported-xhttp"
+        )
+        val selector = FastNodeSelector(
+            tcpProbe = { _, _, _ ->
+                throw AssertionError("Engine-incompatible config must be rejected before any network probe")
+            }
+        )
+
+        val result = selector.select(listOf(unsupported))
+
+        assertTrue(result.selected.isEmpty())
+        assertNotNull(result.warning)
+        assertTrue(result.summary.contains("unsupported config"))
+    }
+
+    @Test
     fun retainsUdpQuicAsUnverifiedFallbackInsteadOfFailingThemWithTcpProbe() = runBlocking {
         val candidates = (1..40).map { index ->
             ParsedNode(
@@ -89,7 +115,7 @@ class FastNodeSelectorTest {
                 credential = "uuid:secret",
                 network = "udp",
                 tlsEnabled = true,
-                rawConfig = "udp-node-$index",
+                rawConfig = if (index % 2 == 0) "hysteria2://password@udp-$index.example:443?sni=cdn.example" else "tuic://123e4567-e89b-12d3-a456-426614174000:password@udp-$index.example:443?sni=cdn.example&alpn=h3",
                 fingerprint = "udp-$index"
             )
         }
@@ -116,7 +142,7 @@ class FastNodeSelectorTest {
                 port = 443,
                 credential = "password",
                 tlsEnabled = true,
-                rawConfig = "trojan://blocked",
+                rawConfig = "trojan://password@blocked.example:443?sni=blocked.example",
                 fingerprint = "blocked-1"
             )
         )

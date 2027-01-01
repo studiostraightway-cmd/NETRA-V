@@ -1,5 +1,6 @@
 package com.example.subscriptions
 
+import com.example.configuration.ClashRuntimeConfigBuilder
 import com.example.configuration.NodeSelectionResult
 import com.example.configuration.ParsedNode
 import com.example.configuration.SelectedNode
@@ -38,24 +39,32 @@ class FastNodeSelector(
         val unique = nodes.distinctBy { it.fingerprint.ifBlank { "${it.protocol}:${it.host}:${it.port}" } }
         val udpNodes = unique.filter(::usesUdpTransport)
         val tcpNodes = unique.filterNot(::usesUdpTransport)
+        val scanLimit = maxScanCandidates.coerceAtLeast(cap)
 
-        if (tcpNodes.isEmpty()) {
-            val reserve = diverseShortlist(udpNodes, cap).map { udpFallback(it) }
-            val warning = if (reserve.isEmpty()) {
-                "No supported node could be tested or retained; the previous active list was preserved."
-            } else {
-                "Only UDP/QUIC candidates were found. They are retained as unverified fallbacks because a TCP probe cannot validate them."
+        // Validate the generated runtime profile locally before spending any network probes.
+        // Only sampled candidates are converted: very large feeds stay bounded in both CPU and
+        // network work, while the source's full encrypted revision remains available for rollback.
+        val tcpShortlist = diverseShortlist(tcpNodes, scanLimit)
+        val udpShortlist = diverseShortlist(udpNodes, scanLimit)
+        val compatibleTcp = tcpShortlist.filter(::isRuntimeCompatible)
+        val compatibleUdp = udpShortlist.filter(::isRuntimeCompatible)
+        val unsupportedSampled = tcpShortlist.size + udpShortlist.size - compatibleTcp.size - compatibleUdp.size
+
+        if (compatibleTcp.isEmpty()) {
+            val reserve = diverseShortlist(compatibleUdp, cap).map { udpFallback(it) }
+            val warning = when {
+                reserve.isEmpty() -> "No sampled candidate could be converted to a supported Concord runtime profile; the previous active list was preserved."
+                else -> "No locally compatible TCP config passed preflight. Compatible UDP/QUIC candidates are retained as unverified fallbacks."
             }
             return@coroutineScope NodeSelectionResult(
                 selected = reserve,
-                summary = "Found ${reserve.size}/${unique.size} UDP/QUIC fallback candidate(s); a native protocol handshake is still required.",
+                summary = "Locally compatible: ${compatibleTcp.size} TCP and ${compatibleUdp.size} UDP/QUIC from ${tcpShortlist.size + udpShortlist.size} sampled configs; ${unsupportedSampled} unsupported config(s) skipped. Found ${reserve.size} unverified UDP/QUIC fallback(s).",
                 warning = warning
             )
         }
 
-        // Scan a representative shortlist instead of spending minutes probing thousands of
-        // nearly identical entries. Round-robin by protocol + country keeps the sample diverse.
-        val shortlist = diverseShortlist(tcpNodes, maxScanCandidates.coerceAtLeast(cap))
+        // Scan only configs that the actual Concord profile builder accepts.
+        val shortlist = compatibleTcp
         val quick = probeAll(
             nodes = shortlist,
             samples = 1,
@@ -70,7 +79,7 @@ class FastNodeSelector(
         )
 
         if (quickReachable.isEmpty()) {
-            val reserve = diverseShortlist(udpNodes, cap).map { udpFallback(it) }
+            val reserve = diverseShortlist(compatibleUdp, cap).map { udpFallback(it) }
             val warning = if (reserve.isNotEmpty()) {
                 "No TCP endpoint passed the quick check. UDP/QUIC nodes were kept as unverified alternatives; the previous working list should not be treated as broken."
             } else {
@@ -78,7 +87,7 @@ class FastNodeSelector(
             }
             return@coroutineScope NodeSelectionResult(
                 selected = reserve,
-                summary = "Quick scan: 0/${shortlist.size} TCP endpoints reachable; found ${reserve.size} UDP/QUIC fallback candidate(s).",
+                summary = "Quick scan: 0/${shortlist.size} locally compatible TCP endpoints reachable; ${unsupportedSampled} sampled config(s) unsupported; found ${reserve.size} UDP/QUIC fallback candidate(s).",
                 warning = warning
             )
         }
@@ -101,7 +110,7 @@ class FastNodeSelector(
             )
 
         if (rankedTcp.isEmpty()) {
-            val reserve = diverseShortlist(udpNodes, cap).map { udpFallback(it) }
+            val reserve = diverseShortlist(compatibleUdp, cap).map { udpFallback(it) }
             val warning = if (reserve.isNotEmpty()) {
                 "TCP endpoints failed the confirmation pass. UDP/QUIC alternatives are retained but not labeled verified."
             } else {
@@ -109,13 +118,13 @@ class FastNodeSelector(
             }
             return@coroutineScope NodeSelectionResult(
                 selected = reserve,
-                summary = "Confirmation: 0/${confirmPool.size} TCP endpoints passed; found ${reserve.size} UDP/QUIC fallback candidate(s).",
+                summary = "Confirmation: 0/${confirmPool.size} TCP endpoints passed; ${unsupportedSampled} sampled config(s) unsupported; found ${reserve.size} UDP/QUIC fallback candidate(s).",
                 warning = warning
             )
         }
 
         val udpReserveCount = if (rankedTcp.size >= cap) minOf(5, cap / 6) else minOf(5, cap - rankedTcp.size)
-        val udpReserve = diverseShortlist(udpNodes, udpReserveCount)
+        val udpReserve = diverseShortlist(compatibleUdp, udpReserveCount)
         val tcpLimit = (cap - udpReserve.size).coerceAtLeast(0)
         val selected = rankedTcp.take(tcpLimit) + udpReserve.map { udpFallback(it) }
         val udpNote = if (udpReserve.isNotEmpty()) {
@@ -123,7 +132,7 @@ class FastNodeSelector(
         } else ""
         NodeSelectionResult(
             selected = selected.take(cap),
-            summary = "Scanned ${shortlist.size}/${tcpNodes.size} TCP candidates; confirmed ${rankedTcp.size}; top-ranked ${rankedTcp.size} plus ${udpReserve.size} UDP/QUIC fallback candidate(s).$udpNote"
+            summary = "Scanned ${shortlist.size}/${tcpNodes.size} TCP candidates; ${unsupportedSampled} unsupported sampled config(s) skipped; confirmed ${rankedTcp.size}; top-ranked ${rankedTcp.size} plus ${udpReserve.size} UDP/QUIC fallback candidate(s).$udpNote"
         )
     }
 
@@ -200,6 +209,17 @@ class FastNodeSelector(
         val loss = (100f - (node.packetLossPct ?: 100f)).coerceIn(0f, 100f)
         val dns = (100f - (node.dnsMs ?: 1_000) / 20f).coerceIn(0f, 100f)
         return latency * 0.40f + loss * 0.25f + jitter * 0.15f + dns * 0.10f + node.stabilityScore * 0.10f
+    }
+
+    private fun isRuntimeCompatible(node: ParsedNode): Boolean {
+        if (node.rawConfig.isBlank()) return false
+        return ClashRuntimeConfigBuilder.build(
+            rawProxyBlock = node.rawConfig,
+            nodeName = node.name,
+            dnsPrimary = "1.1.1.1",
+            dnsSecondary = "8.8.8.8",
+            ipv6Enabled = false
+        ) is ClashRuntimeConfigBuilder.Result.Success
     }
 
     private fun udpFallback(node: ParsedNode) = SelectedNode(
