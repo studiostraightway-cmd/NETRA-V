@@ -16,6 +16,8 @@ import com.example.security.LogRedactor
 import com.example.storage.ConnectionHistoryEntity
 import com.example.storage.ServerEntity
 import com.example.subscriptions.SourceFetcher
+import com.example.ui.components.OfflineWorldMapData
+import com.example.ui.components.ServerMapLocationResolver
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -100,6 +102,39 @@ class YaldaUnitTests {
         assertEquals("Brazil", ConfigNormalizer.inferCountry("São Paulo Brazil Node").second)
         assertEquals("BR", ConfigNormalizer.inferCountry("[br] Sao Paulo").first)
         assertEquals("UN", ConfigNormalizer.inferCountry("Node-Alpha-01").first)
+    }
+
+    @Test
+    fun offlineServerMap_usesExplicitCityOrApproximateCountryAndBundledGeometry() {
+        val server = ServerEntity(
+            id = 101,
+            sourceId = 1,
+            fingerprint = "map-test-de",
+            name = "Germany node",
+            protocol = "VLESS",
+            host = "node.example",
+            port = 443,
+            encryptedRawConfig = "",
+            countryCode = "DE",
+            countryName = "Germany"
+        )
+        val countryPoint = ServerMapLocationResolver.resolve(server)
+        assertNotNull(countryPoint)
+        assertFalse(countryPoint!!.isCityLevel)
+        assertEquals("Germany", countryPoint.label)
+
+        val cityPoint = ServerMapLocationResolver.resolve(server.copy(name = "Frankfurt-01"))
+        assertNotNull(cityPoint)
+        assertTrue(cityPoint!!.isCityLevel)
+        assertEquals("Frankfurt", cityPoint.label)
+        assertEquals(50.11f, cityPoint.latitude, 0.05f)
+
+        assertTrue(OfflineWorldMapData.rings.isNotEmpty())
+        assertTrue(OfflineWorldMapData.rings.all { ring ->
+            ring.size >= 6 && ring.size % 2 == 0 && ring.indices.all { i ->
+                if (i % 2 == 0) ring[i] in -180f..180f else ring[i] in -90f..90f
+            }
+        })
     }
 
     @Test
