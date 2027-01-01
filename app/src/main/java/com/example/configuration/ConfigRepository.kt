@@ -238,7 +238,7 @@ class ConfigRepository(
                     lastError = errorSummary,
                     detectedFormat = report.detectedFormat.name,
                     extractedCount = report.extractedNodes.size,
-                    validCount = availableNodes.size,
+                    validCount = report.validNodes.size,
                     duplicateCount = report.duplicateCount,
                     invalidCount = report.invalidEntries.size,
                     incompleteCount = report.incompleteCount,
