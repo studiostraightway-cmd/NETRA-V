@@ -7,4 +7,5 @@
     <string name="vpn_notification_connecting">Establishing secure tunnel…</string>
     <string name="vpn_notification_killswitch">Kill Switch active — traffic blocked</string>
     <string name="vpn_action_disconnect">Disconnect</string>
+    <string name="netra_widget_description">NETRA quick connection status and VPN toggle</string>
 </resources>

@@ -196,7 +196,11 @@ data class AppSettingsEntity(
     @ColumnInfo(defaultValue = "1080")
     val socksPort: Int = 1080,
     @ColumnInfo(defaultValue = "8080")
-    val httpPort: Int = 8080
+    val httpPort: Int = 8080,
+    @ColumnInfo(defaultValue = "'AUTO'")
+    val networkProfile: String = "AUTO", // AUTO, RESTRICTED, TCP_ONLY
+    @ColumnInfo(defaultValue = "'AUTO'")
+    val tlsClientFingerprint: String = "AUTO" // AUTO, CHROME, CHROME120, RANDOM
 )
 
 @Entity(
@@ -215,4 +219,17 @@ data class DiagnosticReportEntity(
     val coreStatus: String,
     val detailsJson: String,
     val createdAt: Long = System.currentTimeMillis()
+)
+
+
+/**
+ * Per-device suppression list for nodes explicitly removed by the user.
+ * Fingerprints remain blocked when a subscription refreshes the same node.
+ */
+@Entity(tableName = "excluded_servers")
+data class ExcludedServerEntity(
+    @PrimaryKey val fingerprint: String,
+    val removedAt: Long = System.currentTimeMillis(),
+    val displayName: String = "",
+    val host: String = ""
 )

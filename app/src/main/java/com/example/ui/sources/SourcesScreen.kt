@@ -22,7 +22,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
@@ -41,6 +41,7 @@ import androidx.compose.material.icons.rounded.ToggleOn
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
@@ -86,6 +87,7 @@ fun SourcesScreen(
     strings: AppStrings,
     sources: List<SourceEntity>,
     revisions: List<ConfigurationEntity>,
+    activeNodeCounts: Map<Long, Int> = emptyMap(),
     isRefreshing: Boolean,
     onAddUrl: (name: String, desc: String, url: String) -> Unit,
     onUpdateSource: (SourceEntity, name: String, desc: String, url: String) -> Unit,
@@ -108,6 +110,7 @@ fun SourcesScreen(
     }
 
     var searchQuery by remember { mutableStateOf("") }
+    var sourceFilter by remember { mutableStateOf("ALL") }
     var showAddMenu by remember { mutableStateOf(false) }
     var showAddDialog by remember { mutableStateOf(false) }
     var editingSource by remember { mutableStateOf<SourceEntity?>(null) }
@@ -115,15 +118,24 @@ fun SourcesScreen(
     var showClipboardDialog by remember { mutableStateOf(false) }
     var revisionTarget by remember { mutableStateOf<SourceEntity?>(null) }
 
-    val filteredSources by remember(sources, searchQuery) {
+    val filteredSources by remember(sources, searchQuery, sourceFilter) {
         derivedStateOf {
             val q = searchQuery.trim().lowercase()
-            if (q.isEmpty()) sources
-            else sources.filter {
-                it.name.lowercase().contains(q) ||
-                    it.url.lowercase().contains(q) ||
-                    it.description.lowercase().contains(q) ||
-                    it.detectedFormat.lowercase().contains(q)
+            sources.filter { source ->
+                val matchesSearch = q.isEmpty() ||
+                    source.name.lowercase().contains(q) ||
+                    source.url.lowercase().contains(q) ||
+                    source.description.lowercase().contains(q) ||
+                    source.detectedFormat.lowercase().contains(q)
+                val hasWarning = !source.lastError.isNullOrBlank() ||
+                    !source.anomalyWarning.isNullOrBlank() ||
+                    source.lastStatus.uppercase() in setOf("WARNING", "ERROR")
+                val matchesFilter = when (sourceFilter) {
+                    "ENABLED" -> source.enabled
+                    "ATTENTION" -> hasWarning
+                    else -> true
+                }
+                matchesSearch && matchesFilter
             }
         }
     }
@@ -157,32 +169,29 @@ fun SourcesScreen(
     }
 
     Box(modifier = modifier.fillMaxSize()) {
-        BoxWithConstraints(
-            modifier = Modifier.fillMaxSize(),
-            contentAlignment = Alignment.TopCenter
+        LazyColumn(
+            modifier = Modifier.fillMaxSize().widthIn(max = 760.dp).align(Alignment.TopCenter),
+            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            val columns = if (maxWidth >= 720.dp) 2 else 1
-
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .widthIn(max = 1040.dp)
-                    .padding(horizontal = 16.dp)
-            ) {
-                Spacer(Modifier.height(14.dp))
+            item {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = "${strings.sourcesTitle} (${sources.size})",
-                        style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.onBackground,
-                        modifier = Modifier.weight(1f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text(
+                            text = strings.sourcesTitle,
+                            style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onBackground
+                        )
+                        Text(
+                            text = if (strings.isRtl) "مدیریت سادهٔ لینک‌ها و فایل‌های کانفیگ" else "Manage subscription links and local config files",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                     IconButton(
                         onClick = onRefreshAll,
                         enabled = !isRefreshing && sources.any { it.sourceType == "URL" && it.enabled },
@@ -191,77 +200,107 @@ fun SourcesScreen(
                         Icon(Icons.Rounded.Refresh, contentDescription = strings.refreshAll)
                     }
                 }
+            }
 
-                if (isRefreshing) {
-                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp))
+            if (isRefreshing) {
+                item {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                 }
+            }
 
-                Spacer(Modifier.height(8.dp))
-
-                // Responsive scrollable action bar
-                LazyRow(
+            item {
+                Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    contentPadding = PaddingValues(vertical = 2.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    item {
-                        AssistChip(
-                            onClick = { showAddDialog = true },
-                            label = { Text(strings.addUrlSource) },
-                            leadingIcon = { Icon(Icons.Rounded.AddLink, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                            modifier = Modifier.testTag("add_url_source_button")
-                        )
-                    }
-                    item {
-                        AssistChip(
-                            onClick = { showClipboardDialog = true },
-                            label = { Text(strings.pasteClipboard) },
-                            leadingIcon = { Icon(Icons.Rounded.ContentPaste, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                            modifier = Modifier.testTag("import_clipboard_button")
-                        )
-                    }
-                    item {
-                        AssistChip(
-                            onClick = { filePicker.launch(arrayOf("text/*", "application/x-yaml", "application/json", "*/*")) },
-                            label = { Text(strings.importYamlFile) },
-                            leadingIcon = { Icon(Icons.Rounded.FileOpen, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                            modifier = Modifier.testTag("import_file_button")
-                        )
-                    }
-                    item {
-                        AssistChip(
-                            onClick = onRestorePresets,
-                            label = { Text(strings.restorePresets) },
-                            leadingIcon = { Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                            modifier = Modifier.testTag("restore_presets_button")
-                        )
-                    }
-                    if (sources.isNotEmpty()) {
-                        item {
-                            AssistChip(
-                                onClick = {
-                                    val target = !allEnabled
-                                    sources.forEach { if (it.enabled != target) onToggleEnabled(it, target) }
-                                },
-                                label = {
-                                    Text(
-                                        when {
-                                            allEnabled && strings.isRtl -> "غیرفعال همه"
-                                            allEnabled -> "Disable All"
-                                            strings.isRtl -> "فعال همه"
-                                            else -> "Enable All"
-                                        }
-                                    )
-                                },
-                                leadingIcon = { Icon(Icons.Rounded.ToggleOn, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                                modifier = Modifier.testTag("toggle_all_sources_chip")
-                            )
+                    SourceSummaryTile(
+                        label = if (strings.isRtl) "کل منابع" else "Total",
+                        value = sources.size.toString(),
+                        modifier = Modifier.weight(1f),
+                        accent = MaterialTheme.colorScheme.primary
+                    )
+                    SourceSummaryTile(
+                        label = if (strings.isRtl) "فعال" else "Enabled",
+                        value = sources.count { it.enabled }.toString(),
+                        modifier = Modifier.weight(1f),
+                        accent = MaterialTheme.colorScheme.tertiary
+                    )
+                    SourceSummaryTile(
+                        label = if (strings.isRtl) "نیازمند بررسی" else "Attention",
+                        value = sources.count {
+                            !it.lastError.isNullOrBlank() ||
+                                !it.anomalyWarning.isNullOrBlank() ||
+                                it.lastStatus.uppercase() in setOf("WARNING", "ERROR")
+                        }.toString(),
+                        modifier = Modifier.weight(1f),
+                        accent = MaterialTheme.colorScheme.error
+                    )
+                }
+            }
+
+            item {
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.62f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                            ) {
+                                Icon(
+                                    Icons.Rounded.AddLink,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(12.dp).size(24.dp)
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = if (strings.isRtl) "منبع جدید اضافه کنید" else "Add a new source",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                                Text(
+                                    text = if (strings.isRtl) "افزودن لینک یا ورود از روش‌های دیگر" else "Add a link or import from another source",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.92f)
+                                )
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Button(
+                                onClick = { showAddDialog = true },
+                                modifier = Modifier.weight(1f).testTag("add_url_source_button")
+                            ) {
+                                Icon(Icons.Rounded.AddLink, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.size(6.dp))
+                                Text(strings.addUrlSource, maxLines = 1)
+                            }
+                            TextButton(
+                                onClick = { showAddMenu = true },
+                                modifier = Modifier.weight(1f).testTag("sources_add_fab")
+                            ) {
+                                Text(if (strings.isRtl) "روش‌های دیگر" else "Other methods", maxLines = 1)
+                            }
                         }
                     }
                 }
+            }
 
-                if (sources.size > 3) {
-                    Spacer(Modifier.height(8.dp))
+            if (sources.isNotEmpty()) {
+                item {
                     OutlinedTextField(
                         value = searchQuery,
                         onValueChange = { searchQuery = it },
@@ -269,60 +308,115 @@ fun SourcesScreen(
                         leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                         singleLine = true,
                         shape = RoundedCornerShape(16.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("sources_search_input")
+                        modifier = Modifier.fillMaxWidth().testTag("sources_search_input")
                     )
                 }
-
-                Spacer(Modifier.height(10.dp))
-
-                if (sources.isEmpty()) {
+                item {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilterChip(
+                            selected = sourceFilter == "ALL",
+                            onClick = { sourceFilter = "ALL" },
+                            label = { Text(if (strings.isRtl) "همه" else "All") },
+                            modifier = Modifier.testTag("source_filter_all")
+                        )
+                        FilterChip(
+                            selected = sourceFilter == "ENABLED",
+                            onClick = { sourceFilter = "ENABLED" },
+                            label = { Text(if (strings.isRtl) "فعال" else "Enabled") },
+                            modifier = Modifier.testTag("source_filter_enabled")
+                        )
+                        FilterChip(
+                            selected = sourceFilter == "ATTENTION",
+                            onClick = { sourceFilter = "ATTENTION" },
+                            label = { Text(if (strings.isRtl) "نیازمند بررسی" else "Attention") },
+                            modifier = Modifier.testTag("source_filter_attention")
+                        )
+                    }
+                }
+                item {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (strings.isRtl) "فهرست منابع" else "Your sources",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        AssistChip(
+                            onClick = {
+                                val target = !allEnabled
+                                sources.forEach { if (it.enabled != target) onToggleEnabled(it, target) }
+                            },
+                            label = {
+                                Text(
+                                    when {
+                                        allEnabled && strings.isRtl -> "غیرفعال‌کردن همه"
+                                        allEnabled -> "Disable all"
+                                        strings.isRtl -> "فعال‌کردن همه"
+                                        else -> "Enable all"
+                                    }
+                                )
+                            },
+                            leadingIcon = { Icon(Icons.Rounded.ToggleOn, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                            modifier = Modifier.testTag("toggle_all_sources_chip")
+                        )
+                    }
+                }
+                if (filteredSources.isEmpty()) {
+                    item {
+                        EmptyStateView(
+                            icon = Icons.Rounded.Search,
+                            title = if (strings.isRtl) "موردی پیدا نشد" else "No matching sources",
+                            hint = if (strings.isRtl) "عبارت جست‌وجو یا فیلتر را تغییر دهید." else "Try another search or filter.",
+                            actionLabel = if (strings.isRtl) "نمایش همه" else "Show all",
+                            onAction = {
+                                searchQuery = ""
+                                sourceFilter = "ALL"
+                            }
+                        )
+                    }
+                } else {
+                    items(filteredSources, key = { it.id }) { source ->
+                        SourceCard(
+                            strings = strings,
+                            source = source,
+                            activeNodeCount = activeNodeCounts[source.id] ?: 0,
+                            onToggle = { onToggleEnabled(source, it) },
+                            onRefresh = { onRefreshSource(source) },
+                            onCopyUrl = { copyToClipboard(source.name, source.url) },
+                            onEdit = { editingSource = source },
+                            onRevisions = {
+                                revisionTarget = source
+                                onLoadRevisions(source.id)
+                            },
+                            onDelete = { deletingSource = source }
+                        )
+                    }
+                }
+            } else {
+                item {
                     EmptyStateView(
                         icon = Icons.Rounded.CloudSync,
                         title = strings.emptySourcesTitle,
                         hint = strings.emptySourcesHint,
                         actionLabel = strings.addUrlSource,
-                        onAction = { showAddDialog = true }
+                        onAction = { showAddMenu = true }
                     )
-                } else {
-                    LazyVerticalGrid(
-                        columns = GridCells.Fixed(columns),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        contentPadding = PaddingValues(bottom = 88.dp)
-                    ) {
-                        items(filteredSources, key = { it.id }) { source ->
-                            SourceCard(
-                                strings = strings,
-                                source = source,
-                                onToggle = { onToggleEnabled(source, it) },
-                                onRefresh = { onRefreshSource(source) },
-                                onCopyUrl = { copyToClipboard(source.name, source.url) },
-                                onEdit = { editingSource = source },
-                                onRevisions = {
-                                    revisionTarget = source
-                                    onLoadRevisions(source.id)
-                                },
-                                onDelete = { deletingSource = source }
-                            )
-                        }
-                    }
+                }
+                item {
+                    AssistChip(
+                        onClick = onRestorePresets,
+                        label = { Text(strings.restorePresets) },
+                        leadingIcon = { Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                        modifier = Modifier.testTag("restore_presets_button")
+                    )
                 }
             }
-        }
-
-        // Prominent Add Source FAB for effortless 1-tap access
-        FloatingActionButton(
-            onClick = { showAddMenu = true },
-            containerColor = MaterialTheme.colorScheme.primary,
-            contentColor = MaterialTheme.colorScheme.onPrimary,
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(18.dp)
-                .testTag("sources_add_fab")
-        ) {
-            Icon(Icons.Rounded.Add, contentDescription = strings.addUrlSource)
         }
     }
 
@@ -612,9 +706,42 @@ private fun AddMethodRow(
 }
 
 @Composable
+private fun SourceSummaryTile(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier,
+    accent: androidx.compose.ui.graphics.Color
+) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = value,
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                color = accent ?: MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
 private fun SourceCard(
     strings: AppStrings,
     source: SourceEntity,
+    activeNodeCount: Int,
     onToggle: (Boolean) -> Unit,
     onRefresh: () -> Unit,
     onCopyUrl: () -> Unit,
@@ -624,53 +751,83 @@ private fun SourceCard(
 ) {
     val fmt = remember { SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()) }
     val updatedText = if (source.lastUpdatedAt > 0L) fmt.format(Date(source.lastUpdatedAt)) else strings.neverUpdated
-
     Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.84f),
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
         modifier = Modifier
             .fillMaxWidth()
-            .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f), RoundedCornerShape(18.dp))
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.72f), RoundedCornerShape(20.dp))
             .testTag("source_card_${source.id}")
     ) {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(11.dp)
+        ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(
-                            text = source.name,
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false)
-                        )
-                        StatusPill(label = source.lastStatus, color = healthColor(source.lastStatus))
-                    }
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
-                        text = "${source.sourceType} • ${source.detectedFormat} • $updatedText",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        text = source.name,
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer
+                        ) {
+                            Text(
+                                text = source.sourceType,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                        Text(
+                            text = source.detectedFormat,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    StatusPill(label = source.lastStatus, color = healthColor(source.lastStatus))
+                    Switch(
+                        checked = source.enabled,
+                        onCheckedChange = onToggle,
+                        modifier = Modifier.testTag("source_toggle_${source.id}")
                     )
                 }
-                Switch(
-                    checked = source.enabled,
-                    onCheckedChange = onToggle,
-                    modifier = Modifier.testTag("source_toggle_${source.id}")
-                )
             }
 
             if (source.url.isNotBlank()) {
-                Text(
-                    text = source.url,
-                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMonoFamily),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainer
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(start = 10.dp, end = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = source.url,
+                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMonoFamily),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(onClick = onCopyUrl) {
+                            Icon(Icons.Rounded.ContentCopy, contentDescription = if (strings.isRtl) "کپی لینک" else "Copy link")
+                        }
+                    }
+                }
             }
 
             if (source.description.isNotBlank()) {
@@ -685,49 +842,102 @@ private fun SourceCard(
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Text("${strings.extracted}: ${source.extractedCount}", style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFamily))
-                Text("${strings.valid}: ${source.validCount}", style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFamily), color = YaldaEmerald)
-                Text("${strings.duplicates}: ${source.duplicateCount}", style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFamily), color = YaldaAmber)
-                Text("${strings.invalid}: ${source.invalidCount}", style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFamily), color = YaldaRubyBright)
+                SourceMetric(strings.extracted, source.extractedCount, Modifier.weight(1f))
+                SourceMetric(strings.valid, source.validCount, Modifier.weight(1f), MaterialTheme.colorScheme.tertiary)
+                SourceMetric(strings.duplicates, source.duplicateCount, Modifier.weight(1f), MaterialTheme.colorScheme.secondary)
+                SourceMetric(strings.invalid, source.invalidCount, Modifier.weight(1f), if (source.invalidCount > 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
             }
+            Text(
+                text = if (strings.isRtl) {
+                    "نود فعال برای اتصال: $activeNodeCount از حداکثر ۳۰  •  کانفیگ معتبر در منبع: ${source.validCount}"
+                } else {
+                    "Active for connection: $activeNodeCount / 30 max  •  Valid configs in feed: ${source.validCount}"
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.testTag("source_active_node_count_${source.id}")
+            )
 
             source.anomalyWarning?.let { warning ->
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = YaldaAmber, modifier = Modifier.size(16.dp))
-                    Text(warning, style = MaterialTheme.typography.bodySmall, color = YaldaAmber)
+                    Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(17.dp))
+                    Text(warning, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
                 }
             }
-
-            source.lastError?.let { err ->
-                Text(err, style = MaterialTheme.typography.bodySmall, color = YaldaRubyBright, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            source.lastError?.let { error ->
+                Text(
+                    text = error,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
 
-            Row(
+            Column(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                if (source.url.isNotBlank()) {
-                    IconButton(onClick = onCopyUrl) {
-                        Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy URL", modifier = Modifier.size(19.dp))
+                Text(
+                    text = updatedText,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (source.sourceType == "URL") {
+                        IconButton(onClick = onRefresh) {
+                            Icon(Icons.Rounded.Refresh, contentDescription = strings.refreshAll)
+                        }
                     }
-                }
-                if (source.sourceType == "URL") {
-                    IconButton(onClick = onRefresh) {
-                        Icon(Icons.Rounded.Refresh, contentDescription = strings.refreshAll, modifier = Modifier.size(20.dp))
+                    IconButton(onClick = onRevisions) {
+                        Icon(Icons.Rounded.History, contentDescription = strings.historyRevisions)
                     }
-                }
-                IconButton(onClick = onRevisions) {
-                    Icon(Icons.Rounded.History, contentDescription = strings.historyRevisions, modifier = Modifier.size(20.dp))
-                }
-                IconButton(onClick = onEdit) {
-                    Icon(Icons.Rounded.Edit, contentDescription = strings.edit, modifier = Modifier.size(20.dp))
-                }
-                IconButton(onClick = onDelete) {
-                    Icon(Icons.Rounded.DeleteOutline, contentDescription = strings.delete, tint = YaldaRubyBright, modifier = Modifier.size(20.dp))
+                    IconButton(onClick = onEdit) {
+                        Icon(Icons.Rounded.Edit, contentDescription = strings.edit)
+                    }
+                    IconButton(onClick = onDelete) {
+                        Icon(Icons.Rounded.DeleteOutline, contentDescription = strings.delete, tint = MaterialTheme.colorScheme.error)
+                    }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun SourceMetric(
+    label: String,
+    value: Int,
+    modifier: Modifier = Modifier,
+    accent: androidx.compose.ui.graphics.Color? = null
+) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp),
+            verticalArrangement = Arrangement.spacedBy(1.dp)
+        ) {
+            Text(
+                text = value.toString(),
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                color = accent ?: MaterialTheme.colorScheme.primary
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }

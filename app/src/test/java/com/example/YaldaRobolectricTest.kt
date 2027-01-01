@@ -8,7 +8,8 @@ import androidx.compose.ui.test.performClick
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.configuration.ConfigRepository
-import com.example.security.SecureStorage
+import com.example.security.SecureStoragePort
+import com.example.subscriptions.DefaultSources
 import com.example.storage.AppSettingsEntity
 import com.example.storage.BackupManager
 import com.example.storage.YaldaDatabase
@@ -21,12 +22,34 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.util.Base64
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
 class YaldaRobolectricTest {
+
+    /**
+     * Test-only reversible encoding fixture. It is never wired into AppContainer or APK
+     * production code; production continues to use Android Keystore AES-256-GCM.
+     */
+    private class TestSecureStorage : SecureStoragePort {
+        override fun encrypt(plaintext: String): String {
+            if (plaintext.isEmpty()) return ""
+            val encoded = Base64.getEncoder().encodeToString(plaintext.toByteArray(Charsets.UTF_8))
+            return "test_enc:$encoded"
+        }
+
+        override fun decrypt(stored: String): String {
+            if (stored.isEmpty()) return ""
+            if (!isEncryptedValue(stored)) return stored
+            val encoded = stored.removePrefix("test_enc:")
+            return String(Base64.getDecoder().decode(encoded), Charsets.UTF_8)
+        }
+
+        override fun isEncryptedValue(stored: String): Boolean = stored.startsWith("test_enc:")
+    }
 
     @get:Rule
     val composeRule = createComposeRule()
@@ -49,7 +72,7 @@ class YaldaRobolectricTest {
 
     @Test
     fun configRepository_ingestsDeduplicatesAndRollsBackRevisions() = runBlocking {
-        val secure = SecureStorage(context)
+        val secure = TestSecureStorage()
         val repo = ConfigRepository(db, secure)
         val srcId = repo.addSource("Primary Sub", "Test", "CLIPBOARD", "")
 
@@ -76,7 +99,7 @@ class YaldaRobolectricTest {
 
     @Test
     fun backupManager_exportsAndRestoresAtomicallyWithoutSecrets() = runBlocking {
-        val bm = BackupManager(db)
+        val bm = BackupManager(db, TestSecureStorage())
         db.appSettingsDao().upsert(AppSettingsEntity(languageCode = "en", themeMode = "LIGHT", weightLatency = 40f))
         val json = bm.exportBackupJson(includeSecrets = false)
         assertTrue(json.contains("NETRAVPN"))
@@ -145,10 +168,10 @@ class YaldaRobolectricTest {
     }
 
     @Test
-    fun defaultSources_seedsAllTwelveOnceWithoutDuplicates() = runBlocking {
-        val repo = ConfigRepository(db, SecureStorage(context))
+    fun defaultSources_seedsEveryPresetOnceWithoutDuplicates() = runBlocking {
+        val repo = ConfigRepository(db, TestSecureStorage())
         val firstAdded = repo.ensureDefaultSourcesIfEmpty()
-        assertEquals(12, firstAdded)
+        assertEquals(DefaultSources.presets.size, firstAdded)
 
         // Calling again must not duplicate any preset URL
         val secondAdded = repo.restoreDefaultSources()
@@ -158,13 +181,15 @@ class YaldaRobolectricTest {
         assertTrue(urls.contains("https://raw.githubusercontent.com/zhuhaiuk/free-nodes/main/clash_config.yaml"))
         assertTrue(urls.contains("https://raw.githubusercontent.com/lemonnova/free-clash-nodes/main/clash.yaml"))
         assertTrue(urls.contains("https://raw.githubusercontent.com/passionsu-su/free-nodes/main/clash/cn.yaml"))
+        assertTrue(urls.contains("https://radarhub.top/clash.yaml"))
+        assertTrue(urls.contains("https://radarhub.top/by-source/leon406-subcrawler.txt"))
         assertTrue(urls.contains("https://raw.githubusercontent.com/Au1rxx/free-vpn-subscriptions/main/output/clash.yaml"))
         assertTrue(urls.contains("https://raw.githubusercontent.com/Komeiji6/Clash-config/main/cmfa-merged-config.yaml"))
     }
 
     @Test
     fun backupManager_persistsProxyPorts() = runBlocking {
-        val bm = BackupManager(db)
+        val bm = BackupManager(db, TestSecureStorage())
         db.appSettingsDao().upsert(AppSettingsEntity(socksPort = 1089, httpPort = 8089))
         val json = bm.exportBackupJson(includeSecrets = false)
         db.appSettingsDao().upsert(AppSettingsEntity(socksPort = 1080, httpPort = 8080))

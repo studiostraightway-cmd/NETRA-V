@@ -29,6 +29,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.network.ConnectionPhase
+import com.example.storage.ServerEntity
 import com.example.ui.theme.NetraElectricBlue
 import com.example.ui.theme.NetraEmerald
 import com.example.ui.theme.NetraErrorRed
@@ -49,7 +50,8 @@ import kotlin.math.sqrt
 fun CyberGlobe(
     phase: ConnectionPhase,
     modifier: Modifier = Modifier,
-    batterySaver: Boolean = false
+    batterySaver: Boolean = false,
+    selectedServer: ServerEntity? = null
 ) {
     val lifecycleOwner = LocalLifecycleOwner.current
     var isResumed by remember {
@@ -68,6 +70,12 @@ fun CyberGlobe(
     }
 
     val shouldAnimate = isResumed && !batterySaver
+    val exitLocation = remember(selectedServer?.id, selectedServer?.name, selectedServer?.countryCode) {
+        selectedServer?.let { ServerMapLocationResolver.resolve(it) }
+    }
+    val exitPoint = remember(exitLocation) {
+        exitLocation?.let { SpherePoint(it.latitude, it.longitude) }
+    }
 
     val targetPrimary = when (phase) {
         ConnectionPhase.CONNECTED, ConnectionPhase.CONNECTING, ConnectionPhase.DISCONNECTING -> NetraEmerald
@@ -105,7 +113,6 @@ fun CyberGlobe(
         28f // Crisp static view centering Europe/Middle East/Africa
     }
 
-    val arcPath = remember { Path() }
     val gridPath = remember { Path() }
 
     Canvas(
@@ -136,7 +143,6 @@ fun CyberGlobe(
 
             val latStroke = Stroke(width = 0.75.dp.toPx())
             val eqStroke = Stroke(width = 1.2.dp.toPx())
-            val arcStroke = Stroke(width = 1.15.dp.toPx(), cap = StrokeCap.Round)
             val rimStroke = Stroke(width = 1.4.dp.toPx())
             val dotFront = 2.0.dp.toPx()
             val dotMid = 1.35.dp.toPx()
@@ -243,100 +249,40 @@ fun CyberGlobe(
                     }
                 }
 
-                // 5. Great-circle glowing relay arcs
-                val arcColor = if (isActive) NetraEmerald else primary
-                for (pair in GlobeData.relayLinks) {
-                    drawGreatCircleArc(
-                        a = GlobeData.relayNodes[pair.first],
-                        b = GlobeData.relayNodes[pair.second],
-                        rotRad = rotRad,
-                        cx = cx,
-                        cy = cy,
-                        radius = radius,
-                        color = arcColor,
-                        stroke = arcStroke,
-                        path = arcPath
-                    )
-                }
-
-                // 6. Global relay beacons
-                for (node in GlobeData.relayNodes) {
+                // 5. One truthful exit beacon: only the selected node's inferred location.
+                // City-level placement is used only when the node name explicitly contains a city;
+                // otherwise the pin is a country-centroid estimate. No demo relay routes are drawn.
+                exitPoint?.let { node ->
                     val lon = node.lonRad + rotRad
                     val x3 = node.cosLat * sin(lon)
                     val z3 = node.cosLat * cos(lon)
                     val yr = node.sinLat * COS_TILT - z3 * SIN_TILT
                     val zr = node.sinLat * SIN_TILT + z3 * COS_TILT
-                    if (zr > 0.10f) {
+                    if (zr > 0.04f) {
                         val pt = Offset(cx + x3 * radius, cy - yr * radius)
                         drawCircle(
-                            color = NetraEmerald.copy(alpha = 0.25f * zr),
-                            radius = beaconHaloR,
+                            color = NetraEmerald.copy(alpha = 0.24f * zr),
+                            radius = beaconHaloR * 1.45f,
                             center = pt
                         )
                         drawCircle(
-                            color = BeaconCoreColor.copy(alpha = 0.85f * zr),
-                            radius = beaconCoreR,
+                            color = NetraEmerald.copy(alpha = 0.88f * zr),
+                            radius = beaconCoreR * 1.35f,
+                            center = pt
+                        )
+                        drawCircle(
+                            color = BeaconCoreColor.copy(alpha = 0.96f * zr),
+                            radius = beaconCoreR * 0.50f,
                             center = pt
                         )
                     }
                 }
 
-                // 7. Cached outer rim highlight
+                // 6. Cached outer rim highlight
                 drawCircle(brush = rimBrush, center = center, radius = radius, style = rimStroke)
             }
         }
     ) { /* All drawing handled in zero-alloc drawWithCache */ }
-}
-
-private fun DrawScope.drawGreatCircleArc(
-    a: SpherePoint,
-    b: SpherePoint,
-    rotRad: Float,
-    cx: Float,
-    cy: Float,
-    radius: Float,
-    color: Color,
-    stroke: Stroke,
-    path: Path
-) {
-    val lonA = a.lonRad + rotRad
-    val lonB = b.lonRad + rotRad
-    val ax = a.cosLat * sin(lonA)
-    val ay = a.sinLat
-    val az = a.cosLat * cos(lonA)
-    val bx = b.cosLat * sin(lonB)
-    val by = b.sinLat
-    val bz = b.cosLat * cos(lonB)
-
-    path.reset()
-    var started = false
-    val steps = 10
-    for (i in 0..steps) {
-        val t = i / steps.toFloat()
-        var x = ax + (bx - ax) * t
-        var y = ay + (by - ay) * t
-        var z = az + (bz - az) * t
-        val len = sqrt(x * x + y * y + z * z).coerceAtLeast(0.001f)
-        val lift = 1f + ARC_LIFT_SIN[i] * 0.17f
-        x = (x / len) * lift
-        y = (y / len) * lift
-        z = (z / len) * lift
-        val yr = y * COS_TILT - z * SIN_TILT
-        val zr = y * SIN_TILT + z * COS_TILT
-        if (zr > 0.02f) {
-            val px = cx + x * radius
-            val py = cy - yr * radius
-            if (!started) {
-                path.moveTo(px, py)
-                started = true
-            } else {
-                path.lineTo(px, py)
-            }
-        }
-    }
-    if (started) {
-        drawPath(path = path, color = color.copy(alpha = 0.44f), style = stroke)
-    }
 }
 
 private const val DEG_TO_RAD = PI / 180.0
@@ -355,8 +301,6 @@ private val LON_RADS = FloatArray(LON_STEPS) { (it * 15.0 * DEG_TO_RAD).toFloat(
 private val MERIDIAN_LAT_DEGS = intArrayOf(-80, -60, -40, -20, 0, 20, 40, 60, 80)
 private val MERIDIAN_LAT_COS = FloatArray(MERIDIAN_LAT_DEGS.size) { cos(MERIDIAN_LAT_DEGS[it] * DEG_TO_RAD).toFloat() }
 private val MERIDIAN_LAT_SIN = FloatArray(MERIDIAN_LAT_DEGS.size) { sin(MERIDIAN_LAT_DEGS[it] * DEG_TO_RAD).toFloat() }
-
-private val ARC_LIFT_SIN = FloatArray(11) { sin((it / 10.0) * PI).toFloat() }
 
 private class SpherePoint(latDeg: Float, lonDeg: Float) {
     val sinLat: Float = sin(latDeg * DEG_TO_RAD).toFloat()
@@ -396,18 +340,4 @@ private object GlobeData {
         fillRegion(-32, -18, 120, 148, 14, 14)
     }
 
-    val relayNodes: List<SpherePoint> = listOf(
-        SpherePoint(50.1f, 8.7f),    // Frankfurt
-        SpherePoint(51.5f, -0.1f),   // London
-        SpherePoint(35.7f, 51.4f),   // Tehran
-        SpherePoint(25.2f, 55.3f),   // Dubai
-        SpherePoint(1.3f, 103.8f),   // Singapore
-        SpherePoint(35.7f, 139.7f),  // Tokyo
-        SpherePoint(40.7f, -74.0f),  // New York
-        SpherePoint(-33.9f, 151.2f)  // Sydney
-    )
-
-    val relayLinks: List<Pair<Int, Int>> = listOf(
-        0 to 1, 0 to 2, 2 to 3, 3 to 4, 4 to 5, 1 to 6, 4 to 7, 0 to 6
-    )
 }

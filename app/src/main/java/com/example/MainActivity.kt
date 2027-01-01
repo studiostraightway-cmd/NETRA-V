@@ -85,6 +85,7 @@ import com.example.ui.settings.LogsViewerDialog
 import com.example.ui.settings.SettingsScreen
 import com.example.ui.sources.SourcesScreen
 import com.example.ui.theme.YaldaVpnTheme
+import com.example.widget.NetraWidget
 
 class MainActivity : ComponentActivity() {
 
@@ -95,8 +96,10 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        val widgetToggleRequested = intent?.action == NetraWidget.ACTION_TOGGLE
+        if (widgetToggleRequested) intent?.action = null
         setContent {
-            YaldaVpnApp(viewModel)
+            YaldaVpnApp(viewModel, widgetToggleRequested)
         }
     }
 }
@@ -110,16 +113,20 @@ private data class NavEntry(
 )
 
 @Composable
-fun YaldaVpnApp(viewModel: MainViewModel) {
+fun YaldaVpnApp(viewModel: MainViewModel, widgetToggleRequested: Boolean = false) {
     val context = LocalContext.current
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val servers by viewModel.servers.collectAsStateWithLifecycle()
+    val activeNodeCounts = remember(servers) {
+        servers.groupingBy { it.sourceId }.eachCount()
+    }
     val sources by viewModel.sources.collectAsStateWithLifecycle()
     val history by viewModel.history.collectAsStateWithLifecycle()
     val reports by viewModel.diagnosticReports.collectAsStateWithLifecycle()
     val connectionState by viewModel.connectionState.collectAsStateWithLifecycle()
     val coreStatus by viewModel.coreStatus.collectAsStateWithLifecycle()
     val networkState by viewModel.networkState.collectAsStateWithLifecycle()
+    val publicIp by viewModel.publicIpState.collectAsStateWithLifecycle()
     val isProbing by viewModel.isProbing.collectAsStateWithLifecycle()
     val probeProgress by viewModel.probeProgress.collectAsStateWithLifecycle()
     val isRefreshing by viewModel.isRefreshingSources.collectAsStateWithLifecycle()
@@ -180,6 +187,14 @@ fun YaldaVpnApp(viewModel: MainViewModel) {
         }
     }
 
+    // Route widget requests through the existing Android VPN-consent flow.
+    LaunchedEffect(widgetToggleRequested) {
+        if (widgetToggleRequested) {
+            currentDest = AppDestination.DASHBOARD
+            handleConnectToggle()
+        }
+    }
+
     LaunchedEffect(bannerMessage) {
         bannerMessage?.let { msg ->
             snackbarHostState.showSnackbar(msg)
@@ -227,8 +242,14 @@ fun YaldaVpnApp(viewModel: MainViewModel) {
                 coreStatus = coreStatus,
                 networkState = networkState,
                 selectedServer = selectedServer,
+                allServers = servers,
                 settings = settings,
                 sourceCount = sources.size,
+                publicIp = publicIp,
+                isProbing = isProbing,
+                onRefreshPublicIp = viewModel::refreshPublicIpNow,
+                onFindBestLocation = viewModel::runSmartSelection,
+                onSelectRecommendedServer = viewModel::selectServer,
                 onToggleConnect = ::handleConnectToggle,
                 onOpenServers = { currentDest = AppDestination.SERVERS },
                 onOpenSources = { currentDest = AppDestination.SOURCES },
@@ -254,16 +275,19 @@ fun YaldaVpnApp(viewModel: MainViewModel) {
                 probeProgress = probeProgress,
                 onSelectServer = viewModel::selectServer,
                 onProbeAll = viewModel::probeAllServers,
+                onCancelProbe = viewModel::cancelProbeAllServers,
                 onProbeSingle = viewModel::probeSingleServer,
                 onLoadHealthHistory = viewModel::loadHealthHistory,
                 onRunSpeedTest = viewModel::runBoundedSpeedTest,
                 onSmartPick = viewModel::runSmartSelection,
-                onOpenSources = { currentDest = AppDestination.SOURCES }
+                onOpenSources = { currentDest = AppDestination.SOURCES },
+                onDeleteServer = viewModel::deleteServer
             )
             AppDestination.SOURCES -> SourcesScreen(
                 strings = strings,
                 sources = sources,
                 revisions = revisions,
+                activeNodeCounts = activeNodeCounts,
                 isRefreshing = isRefreshing,
                 onAddUrl = viewModel::addUrlSource,
                 onUpdateSource = viewModel::updateSource,

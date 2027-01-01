@@ -27,6 +27,7 @@ import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.HealthAndSafety
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.RocketLaunch
 import androidx.compose.material.icons.rounded.Router
 import androidx.compose.material.icons.rounded.Security
@@ -95,6 +96,20 @@ private val guideSections = listOf(
         titleEn = "Security, Kill Switch & Leak Protection",
         bodyFa = "• Kill Switch: هنگام قطع ناگهانی یا تعویض سرور، مسیر مسدودکننده فعال نگه داشته می‌شود.\n• ضد SSRF و HTTPS اجباری: دریافت لینک‌های HTTP یا آدرس‌های داخلی (localhost، 10.x، 192.168.x) مسدود است.\n• رمزنگاری Keystore: کلید اصلی AES-256-GCM در Android Keystore نگهداری می‌شود.\n• پاک‌سازی لاگ: رمزها، UUIDها و توکن‌ها پیش از نمایش یا اشتراک‌گذاری خودکار حذف می‌شوند.",
         bodyEn = "• Kill Switch: Holds a fail-closed TUN route during reconnects.\n• HTTPS & Anti-SSRF: Rejects cleartext HTTP and local/private IPs.\n• Keystore Storage: Uses AES-256-GCM keys inside Android Keystore.\n• Log Redaction: Passwords, UUIDs, and tokens are scrubbed before viewing or sharing."
+    ),
+    GuideItem(
+        icon = Icons.Rounded.Public,
+        titleFa = "آمادگی برای محدودیت یا قطع اینترنت بین‌الملل",
+        titleEn = "Preparing for Restricted International Connectivity",
+        bodyFa = "وقتی هنوز دسترسی دارید، منابع را به‌روزرسانی کنید، نودهای سالم را آزمایش کنید و چند مسیر متفاوت را در دستگاه نگه دارید. NETRA کانفیگ‌های دریافت‌شده را محلی و رمزگذاری‌شده نگه می‌دارد و هنگام اختلال می‌تواند بین نودهای ذخیره‌شده دوباره تلاش کند. IP خروجی فقط وقتی نمایش داده می‌شود که درخواست از SOCKS خود Concord پاسخ بگیرد؛ در صورت شکست، IP اینترنت عادی به‌جای IP VPN نشان داده نمی‌شود. نکته مهم: اگر در زمان محدودیت هیچ مسیر قابل‌دسترسی به سرور خارجی وجود نداشته باشد، هیچ برنامه‌ای صرفاً با نصب روی گوشی نمی‌تواند اینترنت بین‌الملل ایجاد کند. نودهای رایگان ممکن است از کار بیفتند یا ناامن باشند؛ برای بانک، رمزها و اطلاعات حساس از سرور عمومی ناشناس استفاده نکنید.",
+        bodyEn = "While access is available, refresh sources, test nodes and keep multiple independent routes stored on the device. NETRA retains fetched configurations locally with encryption and can retry saved nodes during an outage. The exit IP is shown only when a request succeeds through Concord's own SOCKS inbound; a failed check never substitutes the phone's direct IP. Important: if no route to any reachable external server exists during a restriction, an app installed on the phone cannot create international connectivity by itself. Free nodes can fail or be unsafe; do not use unknown public servers for banking, passwords or sensitive data."
+    ),
+    GuideItem(
+        icon = Icons.Rounded.Public,
+        titleFa = "نقشه زنده نودها",
+        titleEn = "Live Node Map",
+        bodyFa = "نقشه پشت کره از داده جغرافیایی آفلاین استفاده می‌کند و کشورهایی را که کانفیگ واردشده دارند با نشانگر نمایش می‌دهد. نشانگر سبز، نود انتخاب‌شده هنگام اتصال را مشخص می‌کند. اگر نام شهر در کانفیگ صریح نباشد، نقطه از مرکز تقریبی کشور استفاده می‌کند؛ این نقشه GPS سرور یا مسیر فیزیکی بسته‌ها را اندازه‌گیری نمی‌کند و برای نمایش به اینترنت یا نقشه‌تایل نیاز ندارد.",
+        bodyEn = "The map behind the globe uses bundled offline geographic outlines and marks countries represented in your imported node list. The green marker identifies the selected node while connecting or connected. If a city is not explicitly named in the config, the pin uses an approximate country centroid; the map does not claim to know the server's GPS position or the packets' physical route, and it needs no map tiles or network requests."
     ),
     GuideItem(
         icon = Icons.Rounded.HealthAndSafety,

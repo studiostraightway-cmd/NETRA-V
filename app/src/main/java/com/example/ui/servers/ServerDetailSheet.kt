@@ -13,6 +13,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.NetworkCheck
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material3.Button
@@ -65,8 +66,13 @@ fun ServerDetailSheet(
     onDismiss: () -> Unit,
     onSelect: () -> Unit,
     onProbeSingle: () -> Unit,
-    onOpenSpeedTest: () -> Unit
+    onOpenSpeedTest: () -> Unit,
+    onDelete: () -> Unit
 ) {
+    val resolvedCountry = if (
+        server.countryCode.isNotBlank() && !server.countryCode.equals("UN", true) &&
+        server.countryName.isNotBlank() && !server.countryName.equals("Unknown", true)
+    ) server.countryCode to server.countryName else ConfigNormalizer.inferCountry(server.name)
     val weights = SmartSelector.Weights.fromSettings(settings).normalized()
     val rttSeries = healthHistory.reversed().mapNotNull { it.latencyMs?.toFloat() }
     val lossSeries = healthHistory.reversed().mapNotNull { it.packetLossPct }
@@ -93,20 +99,34 @@ fun ServerDetailSheet(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.weight(1f)
                 ) {
-                    Text(ConfigNormalizer.flagEmoji(server.countryCode), style = MaterialTheme.typography.headlineMedium)
+                    Text(ConfigNormalizer.flagEmoji(resolvedCountry.first), style = MaterialTheme.typography.headlineMedium)
                     Column {
                         Text(
                             text = server.name,
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
                         )
                         Text(
-                            text = "${server.protocol} • ${server.network.uppercase()} • ${server.countryName}",
+                            text = "${server.protocol} • ${server.network.uppercase()} • ${resolvedCountry.second}",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
-                StatusPill(server.healthStatus, healthColor(server.healthStatus))
+                StatusPill(
+                    label = when {
+                        server.protocol.uppercase() in setOf("HYSTERIA2", "TUIC", "WIREGUARD") && server.isLastSuccessful ->
+                            if (strings.isRtl) "اتصال واقعی قبلی" else "Previously connected"
+                        server.selectionRationale.startsWith("UDP/QUIC reserve") ->
+                            if (strings.isRtl) "UDP/QUIC تأییدنشده" else "UDP/QUIC unverified"
+                        server.selectionRationale.startsWith("TCP handshake") ||
+                            server.selectionRationale.startsWith("TCP-only preflight") ->
+                            if (strings.isRtl) "پاسخ TCP" else "TCP reachable"
+                        else -> server.healthStatus
+                    },
+                    color = if (server.isLastSuccessful && server.protocol.uppercase() in setOf("HYSTERIA2", "TUIC", "WIREGUARD")) {
+                        healthColor("HEALTHY")
+                    } else healthColor(server.healthStatus)
+                )
             }
 
             // Metadata card
@@ -123,6 +143,18 @@ fun ServerDetailSheet(
                     MetaRow(if (strings.isRtl) "تأخیر DNS" else "DNS Time", server.dnsMs?.let { "${it} ms" } ?: "—")
                     MetaRow(if (strings.isRtl) "جیتر" else "Jitter", server.jitterMs?.let { "${it} ms" } ?: "—")
                     MetaRow(if (strings.isRtl) "اتلاف بسته" else "Packet Loss", server.packetLossPct?.let { "${it.roundToInt()}%" } ?: "—")
+                    MetaRow(
+                        if (strings.isRtl) "نوع بررسی" else "Probe evidence",
+                        server.selectionRationale.ifBlank {
+                            if (strings.isRtl) "هنوز بررسی نشده" else "Not tested yet"
+                        }
+                    )
+                    Text(
+                        text = if (strings.isRtl) "پاسخ TCP فقط دسترسی به میزبان و پورت را نشان می‌دهد؛ موفقیت ورود و عبور واقعی ترافیک فقط پس از اتصال بومی VPN تأیید می‌شود. گزینه‌های UDP/QUIC با تست TCP سنجیده نمی‌شوند."
+                        else "A TCP response proves only host:port reachability. Proxy authentication and tunneled traffic are confirmed only by a native VPN connection. UDP/QUIC nodes are not validated by TCP tests.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                     MetaRow(
                         if (strings.isRtl) "سرعت (تست اخیر)" else "Last Speed Test",
                         if (server.downloadMbps != null || server.uploadMbps != null) {
@@ -210,6 +242,13 @@ fun ServerDetailSheet(
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
             }
 
+            Text(
+                if (strings.isRtl) "وضعیت بالا فقط دسترسی شبکه را می‌سنجد؛ عبور واقعی اینترنت از تونل باید پس از اتصال بررسی شود."
+                else "The status above checks network reachability only; real traffic through the VPN must be verified after connecting.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -240,6 +279,14 @@ fun ServerDetailSheet(
                 ) {
                     Icon(Icons.Rounded.Speed, contentDescription = strings.weightSpeed, modifier = Modifier.size(18.dp))
                 }
+            }
+            OutlinedButton(
+                onClick = onDelete,
+                modifier = Modifier.fillMaxWidth().testTag("detail_delete_server_button")
+            ) {
+                Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.size(6.dp))
+                Text(if (strings.isRtl) "حذف کانفیگ از این دستگاه" else "Remove config from this device")
             }
         }
     }

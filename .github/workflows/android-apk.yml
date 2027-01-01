@@ -1,0 +1,227 @@
+name: NETRA-V Android APK Build
+
+on:
+  pull_request:
+    branches: [main, build/netra-concord-apk, "feature/**"]
+    paths:
+      - "app/**"
+      - "native/**"
+      - "scripts/**"
+      - "gradle/**"
+      - "gradlew"
+      - "build.gradle.kts"
+      - "settings.gradle.kts"
+      - "gradle.properties"
+      - ".github/workflows/android-apk.yml"
+  push:
+    branches: [main]
+    paths:
+      - "app/**"
+      - "native/**"
+      - "scripts/**"
+      - "gradle/**"
+      - "gradlew"
+      - "build.gradle.kts"
+      - "settings.gradle.kts"
+      - "gradle.properties"
+      - ".github/workflows/android-apk.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: netra-android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-debug-apk:
+    name: Build native Concord and Android APKs
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Checkout NETRA-V
+        uses: actions/checkout@v4
+
+      - name: Configure persistent NETRA release signing
+        shell: bash
+        env:
+          NETRA_KEYSTORE_BASE64: ${{ secrets.NETRA_KEYSTORE_BASE64 }}
+          NETRA_STORE_PASSWORD: ${{ secrets.NETRA_STORE_PASSWORD }}
+          NETRA_KEY_PASSWORD: ${{ secrets.NETRA_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [[ -n "${NETRA_KEYSTORE_BASE64}" && -n "${NETRA_STORE_PASSWORD}" && -n "${NETRA_KEY_PASSWORD}" ]]; then
+            KEYSTORE_PATH="${RUNNER_TEMP}/netra-upload-key.jks"
+            printf '%s' "${NETRA_KEYSTORE_BASE64}" | base64 --decode > "${KEYSTORE_PATH}"
+            test -s "${KEYSTORE_PATH}"
+            echo "KEYSTORE_PATH=${KEYSTORE_PATH}" >> "${GITHUB_ENV}"
+            echo "STORE_PASSWORD=${NETRA_STORE_PASSWORD}" >> "${GITHUB_ENV}"
+            echo "KEY_PASSWORD=${NETRA_KEY_PASSWORD}" >> "${GITHUB_ENV}"
+            echo "KEY_ALIAS=netra-upload" >> "${GITHUB_ENV}"
+            echo "Persistent NETRA signing key configured."
+          elif [[ "${GITHUB_REF}" == "refs/heads/main" ]]; then
+            echo "Missing NETRA signing secrets. Refusing to publish a main-branch APK with a disposable signing key." >&2
+            exit 1
+          else
+            echo "No persistent signing secrets on this non-main build; debug signing is used for CI validation only."
+          fi
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+
+      - name: Install Android SDK and pinned NDK
+        shell: bash
+        run: |
+          sdkmanager --install \
+            "platforms;android-36" \
+            "build-tools;36.0.0" \
+            "ndk;27.2.12479018" \
+            "cmake;3.22.1"
+          echo "ANDROID_NDK_HOME=${ANDROID_HOME}/ndk/27.2.12479018" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=${ANDROID_HOME}/ndk/27.2.12479018" >> "$GITHUB_ENV"
+
+      - name: Set up Rust for Android ABIs
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: armv7-linux-androideabi,aarch64-linux-android
+
+      - name: Install cargo-ndk
+        run: cargo install cargo-ndk --locked
+
+      - name: Validate Gradle wrapper
+        run: |
+          chmod +x ./gradlew
+          ./gradlew --version
+
+      - name: Build pinned Concord core and matching JNI bridge
+        env:
+          CARGO_BUILD_JOBS: 2
+          ANDROID_API: 24
+        run: bash ./scripts/build-concord-android.sh
+
+      - name: Verify native libraries before APK assembly
+        shell: bash
+        run: |
+          for abi in armeabi-v7a arm64-v8a; do
+            test -s "app/src/main/jniLibs/${abi}/libconcord.so"
+            test -s "app/src/main/jniLibs/${abi}/libcore_jni.so"
+            test -s "app/src/main/jniLibs/${abi}/libc++_shared.so"
+          done
+          readelf -d app/src/main/jniLibs/arm64-v8a/libconcord.so | grep -F "Shared library: [libc++_shared.so]"
+          readelf -d app/src/main/jniLibs/armeabi-v7a/libconcord.so | grep -F "Shared library: [libc++_shared.so]"
+          readelf -d app/src/main/jniLibs/arm64-v8a/libcore_jni.so | grep -F "Shared library: [libconcord.so]"
+          readelf -d app/src/main/jniLibs/armeabi-v7a/libcore_jni.so | grep -F "Shared library: [libconcord.so]"
+
+      - name: Build universal debug APK
+        run: ./gradlew --no-daemon --stacktrace :app:assembleDebug
+
+      - name: Verify debug APK exists
+        run: |
+          APK="app/build/outputs/apk/debug/app-debug.apk"
+          test -s "$APK"
+          for abi in armeabi-v7a arm64-v8a; do
+            unzip -l "$APK" | grep -Fq "lib/$abi/libconcord.so"
+            unzip -l "$APK" | grep -Fq "lib/$abi/libcore_jni.so"
+            unzip -l "$APK" | grep -Fq "lib/$abi/libc++_shared.so"
+          done
+          ls -lh "$APK"
+
+      - name: Prepare versioned debug APK and checksum
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p build-artifacts/v0.5.8/debug
+          cp app/build/outputs/apk/debug/app-debug.apk build-artifacts/v0.5.8/debug/NETRA-V-v0.5.8-debug-universal.apk
+          (cd build-artifacts/v0.5.8/debug && sha256sum *.apk > SHA256SUMS)
+          printf 'versionName=0.5.8\\nversionCode=13\\ncommit=%s\\n' "$GITHUB_SHA" > build-artifacts/v0.5.8/debug/BUILD-METADATA.txt
+
+      - name: Upload native-enabled debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: NETRA-V-v0.5.8-debug-native-apk
+          path: build-artifacts/v0.5.8/debug/*
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Build R8-optimized APK variants
+        run: ./gradlew --no-daemon --stacktrace -PNETRA_SPLIT_ABI=true :app:assembleOptimized
+
+      - name: Verify optimized APK variants and signatures
+        shell: bash
+        run: |
+          set -euo pipefail
+          OUT="app/build/outputs/apk/optimized"
+          test -d "$OUT"
+          mapfile -t apks < <(find "$OUT" -maxdepth 1 -type f -name '*.apk' | sort)
+          test "${#apks[@]}" -eq 3
+          for abi in arm64-v8a armeabi-v7a universal; do
+            found=0
+            for apk in "${apks[@]}"; do
+              if [[ "$apk" == *"$abi"* ]]; then found=1; fi
+            done
+            test "$found" -eq 1
+          done
+          for apk in "${apks[@]}"; do
+            test -s "$apk"
+            "${ANDROID_HOME}/build-tools/36.0.0/apksigner" verify --verbose "$apk"
+            if [[ "$apk" == *universal* ]]; then
+              expected_abis=(arm64-v8a armeabi-v7a)
+            elif [[ "$apk" == *arm64-v8a* ]]; then
+              expected_abis=(arm64-v8a)
+            elif [[ "$apk" == *armeabi-v7a* ]]; then
+              expected_abis=(armeabi-v7a)
+            else
+              echo "Cannot infer ABI for optimized APK: $apk" >&2
+              exit 1
+            fi
+            for abi in "${expected_abis[@]}"; do
+              unzip -l "$apk" | grep -Fq "lib/$abi/libconcord.so"
+              unzip -l "$apk" | grep -Fq "lib/$abi/libcore_jni.so"
+              unzip -l "$apk" | grep -Fq "lib/$abi/libc++_shared.so"
+            done
+            ls -lh "$apk"
+          done
+
+      - name: Prepare versioned optimized APKs and checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          OUT="app/build/outputs/apk/optimized"
+          mkdir -p build-artifacts/v0.5.8/optimized
+          cp "$OUT/app-arm64-v8a-optimized.apk" build-artifacts/v0.5.8/optimized/NETRA-V-v0.5.8-arm64-v8a.apk
+          cp "$OUT/app-armeabi-v7a-optimized.apk" build-artifacts/v0.5.8/optimized/NETRA-V-v0.5.8-armeabi-v7a.apk
+          cp "$OUT/app-universal-optimized.apk" build-artifacts/v0.5.8/optimized/NETRA-V-v0.5.8-universal.apk
+          (cd build-artifacts/v0.5.8/optimized && sha256sum *.apk > SHA256SUMS)
+          printf 'versionName=0.5.8\\nversionCode=13\\ncommit=%s\\n' "$GITHUB_SHA" > build-artifacts/v0.5.8/optimized/BUILD-METADATA.txt
+
+      - name: Upload optimized APK variants
+        uses: actions/upload-artifact@v4
+        with:
+          name: NETRA-V-v0.5.8-optimized-apks
+          path: build-artifacts/v0.5.8/optimized/*
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload native provenance
+        uses: actions/upload-artifact@v4
+        with:
+          name: NETRA-V-native-provenance
+          path: |
+            native/UPSTREAM.md
+            app/src/main/assets/licenses/**
+            app/src/main/jniLibs/**/*.so
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Run unit tests
+        run: ./gradlew --no-daemon --stacktrace :app:testDebugUnitTest

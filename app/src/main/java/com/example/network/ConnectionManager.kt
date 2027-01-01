@@ -1,7 +1,9 @@
 package com.example.network
 
 import android.content.Context
+import android.net.VpnService
 import android.os.Build
+import com.example.configuration.ClashRuntimeConfigBuilder
 import com.example.configuration.ConfigRepository
 import com.example.core.CoreManager
 import com.example.core.CoreStartRequest
@@ -15,6 +17,7 @@ import com.example.storage.AppSettingsEntity
 import com.example.storage.ConnectionHistoryEntity
 import com.example.storage.HistoryRepository
 import com.example.storage.ServerEntity
+import com.example.storage.SettingsRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -59,6 +62,7 @@ class ConnectionManager(
     private val coreManager: CoreManager,
     private val configRepository: ConfigRepository,
     private val historyRepository: HistoryRepository,
+    private val settingsRepository: SettingsRepository,
     private val networkMonitor: NetworkMonitor,
     private val scope: CoroutineScope
 ) {
@@ -68,23 +72,102 @@ class ConnectionManager(
     private var recoveryJob: Job? = null
     private var activeHistoryId: Long? = null
     private var lastSettings: AppSettingsEntity = AppSettingsEntity()
+    @Volatile private var cancelConnectRequested = false
 
     private val _state = MutableStateFlow(ConnectionUiState())
     val state: StateFlow<ConnectionUiState> = _state.asStateFlow()
 
-    fun startNetworkObserver(settingsProvider: () -> AppSettingsEntity) {
+    fun startNetworkObserver(settingsProvider: suspend () -> AppSettingsEntity) {
         networkMonitor.start { prev, curr ->
-            val settings = settingsProvider()
-            lastSettings = settings
-            val currentPhase = _state.value.phase
-            if (!settings.autoReconnect) return@start
-            if (currentPhase == ConnectionPhase.CONNECTED && !curr.isConnected) {
-                triggerRecovery("Network lost (${prev.transport} -> NONE)", settings)
-            } else if (currentPhase == ConnectionPhase.RECOVERING && curr.isConnected) {
-                triggerRecovery("Network restored (${curr.transport}) — re-establishing tunnel", settings)
-            } else if (currentPhase == ConnectionPhase.CONNECTED && prev.transport != curr.transport && curr.isConnected) {
-                triggerRecovery("Network switched (${prev.transport} -> ${curr.transport})", settings)
+            scope.launch {
+                val settings = settingsProvider()
+                lastSettings = settings
+                val currentPhase = _state.value.phase
+
+                // Windscribe-like Auto-Secure: connect on a newly available, validated
+                // internet path only after Android VPN permission has already been granted.
+                if (
+                    !prev.hasValidatedInternet &&
+                    AutoConnectPolicy.shouldStart(
+                        autoConnectEnabled = settings.autoConnect,
+                        phase = currentPhase,
+                        hasValidatedInternet = curr.hasValidatedInternet
+                    )
+                ) {
+                    if (VpnService.prepare(context) == null) {
+                        connect(requestedServer = null, settings = settings)
+                    } else {
+                        _state.value = _state.value.copy(
+                            statusMessage = if (settings.languageCode.equals("fa", true)) {
+                                "برای اتصال خودکار، ابتدا یک بار اتصال دستی را تأیید کنید."
+                            } else {
+                                "Approve Android VPN permission once with a manual connection to enable Auto Connect."
+                            }
+                        )
+                    }
+                    return@launch
+                }
+
+                if (!settings.autoReconnect) return@launch
+                if (currentPhase == ConnectionPhase.CONNECTED && !curr.isConnected) {
+                    triggerRecovery("Network lost (${prev.transport} -> NONE)", settings)
+                } else if (currentPhase == ConnectionPhase.RECOVERING && curr.isConnected) {
+                    triggerRecovery("Network restored (${curr.transport}) — re-establishing tunnel", settings)
+                } else if (currentPhase == ConnectionPhase.CONNECTED && prev.transport != curr.transport && curr.isConnected) {
+                    triggerRecovery("Network switched (${prev.transport} -> ${curr.transport})", settings)
+                }
             }
+        }
+
+        // Apply Auto Connect when the app starts with a validated internet connection,
+        // provided the one-time Android VPN approval has already been granted.
+        scope.launch {
+            val initialSettings = settingsProvider()
+            val initialNetwork = networkMonitor.readCurrentSnapshot()
+            if (AutoConnectPolicy.shouldStart(
+                    autoConnectEnabled = initialSettings.autoConnect,
+                    phase = _state.value.phase,
+                    hasValidatedInternet = initialNetwork.hasValidatedInternet
+                )
+            ) {
+                if (VpnService.prepare(context) == null) {
+                    connect(requestedServer = null, settings = initialSettings)
+                } else {
+                    _state.value = _state.value.copy(
+                        statusMessage = if (initialSettings.languageCode.equals("fa", true)) {
+                            "برای اتصال خودکار، ابتدا یک بار اتصال دستی را تأیید کنید."
+                        } else {
+                            "Approve Android VPN permission once with a manual connection to enable Auto Connect."
+                        }
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * Called when the user enables Auto Connect while already online.
+     * Only starts after Android's VPN permission was granted previously.
+     */
+    fun onAutoConnectEnabled(settings: AppSettingsEntity) {
+        val network = networkMonitor.readCurrentSnapshot()
+        if (!AutoConnectPolicy.shouldStart(
+                autoConnectEnabled = settings.autoConnect,
+                phase = _state.value.phase,
+                hasValidatedInternet = network.hasValidatedInternet
+            )
+        ) return
+
+        if (VpnService.prepare(context) == null) {
+            scope.launch { connect(requestedServer = null, settings = settings) }
+        } else {
+            _state.value = _state.value.copy(
+                statusMessage = if (settings.languageCode.equals("fa", true)) {
+                    "برای اتصال خودکار، ابتدا یک بار اتصال دستی را تأیید کنید."
+                } else {
+                    "Approve Android VPN permission once with a manual connection to enable Auto Connect."
+                }
+            )
         }
     }
 
@@ -94,6 +177,8 @@ class ConnectionManager(
         attempt: Int = 1,
         isRecovery: Boolean = false
     ) = mutex.withLock {
+        if (cancelConnectRequested) return@withLock
+        if (!isRecovery) cancelConnectRequested = false
         lastSettings = settings
         if (_state.value.phase == ConnectionPhase.CONNECTING && !isRecovery) return@withLock
         if (!isRecovery) {
@@ -106,13 +191,40 @@ class ConnectionManager(
         val chosen = if (requestedServer != null) {
             requestedServer
         } else if (settings.smartSelection) {
-            SmartSelector.selectBest(
+            BestLocationAdvisor.recommend(
                 servers = allServers,
-                weights = SmartSelector.Weights.fromSettings(settings),
-                currentServerId = settings.selectedServerId
-            )?.server ?: allServers.firstOrNull { it.isValid && it.healthStatus != "UNREACHABLE" }
+                settings = settings,
+                network = networkMonitor.readCurrentSnapshot()
+            )?.server ?: allServers
+                .asSequence()
+                .filter { it.isValid && it.healthStatus != "UNREACHABLE" && it.cooldownUntil <= System.currentTimeMillis() }
+                .filter { SmartSelector.isAllowedForNetworkProfile(it, settings.networkProfile) }
+                .sortedWith(
+                    compareByDescending<ServerEntity> { it.isLastSuccessful }
+                        .thenByDescending { it.lastTestedAt }
+                        .thenBy { it.latencyMs ?: Int.MAX_VALUE }
+                )
+                .firstOrNull()
         } else {
-            allServers.firstOrNull { it.id == settings.selectedServerId } ?: allServers.firstOrNull { it.isValid }
+            val selected = allServers.firstOrNull { it.id == settings.selectedServerId }
+            val selectedStillEligible = selected?.takeIf {
+                it.isValid &&
+                    it.cooldownUntil <= System.currentTimeMillis() &&
+                    (it.healthStatus != "UNREACHABLE" || it.isLastSuccessful)
+            }
+            selectedStillEligible ?: allServers.asSequence()
+                .filter {
+                    it.isValid &&
+                        it.cooldownUntil <= System.currentTimeMillis() &&
+                        (it.healthStatus != "UNREACHABLE" || it.isLastSuccessful) &&
+                        SmartSelector.isAllowedForNetworkProfile(it, settings.networkProfile)
+                }
+                .sortedWith(
+                    compareByDescending<ServerEntity> { it.isLastSuccessful }
+                        .thenByDescending { it.compositeScore }
+                        .thenBy { it.latencyMs ?: Int.MAX_VALUE }
+                )
+                .firstOrNull()
         }
 
         val ksConfig = KillSwitchConfig(
@@ -133,6 +245,22 @@ class ConnectionManager(
                 phase = ConnectionPhase.ERROR,
                 statusMessage = msg,
                 lastError = msg,
+                killSwitchState = KillSwitchPolicy.evaluate(ksConfig, tunnelActive = false, isRecovering = false)
+            )
+            return@withLock
+        }
+
+        if (!SmartSelector.isAllowedForNetworkProfile(chosen, settings.networkProfile)) {
+            val message = if (isFa) {
+                "این سرور از UDP/QUIC استفاده می‌کند و با حالت «فقط TCP» سازگار نیست. حالت شبکه را روی خودکار/محدود بگذارید یا سرور TCP انتخاب کنید."
+            } else {
+                "This server uses UDP/QUIC and is incompatible with TCP-only mode. Switch to Auto/Restricted or select a TCP-based server."
+            }
+            _state.value = _state.value.copy(
+                phase = ConnectionPhase.ERROR,
+                activeServer = chosen,
+                statusMessage = message,
+                lastError = message,
                 killSwitchState = KillSwitchPolicy.evaluate(ksConfig, tunnelActive = false, isRecovering = false)
             )
             return@withLock
@@ -164,6 +292,7 @@ class ConnectionManager(
 
         // Ensure core is initialized and genuinely check native availability
         val initStatus = coreManager.initialize()
+        if (cancelConnectRequested) return@withLock
         if (initStatus.state == CoreState.NATIVE_LIBRARY_MISSING) {
             val honestError = if (isFa) {
                 "هسته بومی Rust (فایل libconcord.so) در این نسخه از APK وجود ندارد؛ بنابراین تونل رمزنگاری‌شده واقعی نمی‌تواند برقرار شود. مدیریت سرورها، تست واقعی TCP/DNS، انتخاب هوشمند و گزارش‌ها کاملاً فعال هستند."
@@ -230,7 +359,7 @@ class ConnectionManager(
             (settings.connectionTimeoutSec.coerceIn(5, 15) * 1000L)
         ) {
             var current = YaldaVpnService.serviceState.value
-            while (!(current.isRunning && current.tunFd >= 0) && current.lastError == null) {
+            while (!(current.isRunning && current.tunFd >= 0) && current.lastError == null && !cancelConnectRequested) {
                 delay(100L)
                 current = YaldaVpnService.serviceState.value
             }
@@ -238,6 +367,10 @@ class ConnectionManager(
         }
 
         val tunFd = tunState?.tunFd ?: -1
+        if (cancelConnectRequested) {
+            runCatching { context.startService(YaldaVpnService.stopTunnelIntent(context)) }
+            return@withLock
+        }
         if (tunFd < 0) {
             val errMsg = tunState?.lastError ?: if (isFa) {
                 "راه‌اندازی رابط شبکه تونل (TUN) ناموفق بود. لطفاً مجوز VPN را بررسی کنید و دوباره تلاش نمایید."
@@ -254,10 +387,52 @@ class ConnectionManager(
             return@withLock
         }
 
-        val rawConfig = configRepository.decryptNodeConfig(chosen)
+        val rawNodeConfig = configRepository.decryptNodeConfig(chosen)
+        val runtimeConfig = when (val built = ClashRuntimeConfigBuilder.build(
+            rawProxyBlock = rawNodeConfig,
+            nodeName = chosen.name,
+            dnsPrimary = settings.dnsPrimary,
+            dnsSecondary = settings.dnsSecondary,
+            ipv6Enabled = settings.ipv6Policy.equals("TUNNEL", ignoreCase = true),
+            socksPort = settings.socksPort,
+            httpPort = settings.httpPort,
+            routingMode = settings.routingMode,
+            tlsClientFingerprint = settings.tlsClientFingerprint
+        )) {
+            is ClashRuntimeConfigBuilder.Result.Success -> built.profileYaml
+            is ClashRuntimeConfigBuilder.Result.Failure -> {
+                val error = built.reason
+                runCatching { context.startService(YaldaVpnService.stopTunnelIntent(context)) }
+                _state.value = _state.value.copy(
+                    phase = ConnectionPhase.ERROR,
+                    statusMessage = error,
+                    lastError = error,
+                    killSwitchState = KillSwitchPolicy.evaluate(ksConfig, tunnelActive = false, isRecovering = false)
+                )
+                return@withLock
+            }
+        }
+
+        val validation = coreManager.validateConfig(runtimeConfig, chosen.protocol)
+        if (cancelConnectRequested) {
+            runCatching { context.startService(YaldaVpnService.stopTunnelIntent(context)) }
+            return@withLock
+        }
+        if (!validation.valid) {
+            val error = LogRedactor.redact(validation.message)
+            runCatching { context.startService(YaldaVpnService.stopTunnelIntent(context)) }
+            _state.value = _state.value.copy(
+                phase = ConnectionPhase.ERROR,
+                statusMessage = error,
+                lastError = error,
+                killSwitchState = KillSwitchPolicy.evaluate(ksConfig, tunnelActive = false, isRecovering = false)
+            )
+            return@withLock
+        }
+
         val coreResult = coreManager.start(
             CoreStartRequest(
-                nodeConfigRaw = rawConfig,
+                nodeConfigRaw = runtimeConfig,
                 nodeName = chosen.name,
                 protocol = chosen.protocol,
                 tunFd = tunFd,
@@ -269,8 +444,52 @@ class ConnectionManager(
             )
         )
 
+        if (cancelConnectRequested) {
+            runCatching { coreManager.stop() }
+            runCatching { context.startService(YaldaVpnService.stopTunnelIntent(context)) }
+            return@withLock
+        }
         if (coreResult.state == CoreState.RUNNING) {
+            runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    context.startService(YaldaVpnService.markEngineConnectedIntent(context, chosen.name))
+                } else {
+                    context.startService(YaldaVpnService.markEngineConnectedIntent(context, chosen.name))
+                }
+            }
+            val engineConfirmed = kotlinx.coroutines.withTimeoutOrNull(3_000L) {
+                var current = YaldaVpnService.serviceState.value
+                while (!current.engineConnected && current.lastError == null) {
+                    delay(50L)
+                    current = YaldaVpnService.serviceState.value
+                }
+                current.engineConnected
+            } == true
+
+            if (!engineConfirmed) {
+                coreManager.stop()
+                runCatching { context.startService(YaldaVpnService.stopTunnelIntent(context)) }
+                val error = YaldaVpnService.serviceState.value.lastError
+                    ?: "Android VPN service did not confirm the Concord tunnel."
+                _state.value = _state.value.copy(
+                    phase = ConnectionPhase.ERROR,
+                    statusMessage = error,
+                    lastError = error,
+                    killSwitchState = KillSwitchPolicy.evaluate(ksConfig, tunnelActive = false, isRecovering = false)
+                )
+                return@withLock
+            }
+
+            if (cancelConnectRequested) {
+                runCatching { coreManager.stop() }
+                runCatching { context.startService(YaldaVpnService.stopTunnelIntent(context)) }
+                return@withLock
+            }
+
             configRepository.markLastSuccessful(chosen.id)
+            // Persist successful automatic failover so the next launch/reconnect does not
+            // keep pointing at the previously failed manually selected node.
+            settingsRepository.update { it.copy(selectedServerId = chosen.id) }
             configRepository.updateServerHealth(chosen.copy(consecutiveFailures = 0, cooldownUntil = 0L))
             _state.value = ConnectionUiState(
                 phase = ConnectionPhase.CONNECTED,
@@ -297,7 +516,7 @@ class ConnectionManager(
                 lastError = err,
                 killSwitchState = KillSwitchPolicy.evaluate(ksConfig, tunnelActive = false, isRecovering = settings.killSwitchEnabled && isRecovery)
             )
-            if (settings.autoReconnect &&
+            if (!cancelConnectRequested && settings.autoReconnect &&
                 coreResult.state != CoreState.NATIVE_LIBRARY_MISSING &&
                 recoveryPolicy.shouldRetry(attempt)
             ) {
@@ -306,7 +525,16 @@ class ConnectionManager(
         }
     }
 
-    suspend fun disconnect(reason: String = "USER_DISCONNECT") = mutex.withLock {
+    suspend fun disconnect(reason: String = "USER_DISCONNECT") {
+        if (_state.value.phase in setOf(ConnectionPhase.CONNECTING, ConnectionPhase.RECOVERING)) {
+            cancelConnectRequested = true
+            _state.value = _state.value.copy(
+                phase = ConnectionPhase.DISCONNECTING,
+                statusMessage = "Cancelling connection…",
+                lastError = null
+            )
+        }
+        mutex.withLock {
         recoveryJob?.cancel()
         recoveryJob = null
         tickerJob?.cancel()
@@ -357,6 +585,8 @@ class ConnectionManager(
             statusMessage = "Disconnected",
             killSwitchState = KillSwitchPolicy.evaluate(ksConfig, tunnelActive = false, isRecovering = false)
         )
+        cancelConnectRequested = false
+        }
     }
 
     fun triggerRecovery(reason: String, settings: AppSettingsEntity, nextAttempt: Int = 1) {

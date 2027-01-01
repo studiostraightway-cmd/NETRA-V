@@ -3,6 +3,7 @@ package com.example.subscriptions
 import com.example.configuration.ConfigRepository
 import com.example.configuration.ParseReport
 import com.example.storage.SourceEntity
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -15,7 +16,8 @@ import kotlinx.coroutines.sync.withPermit
  */
 class SourceManager(
     private val configRepository: ConfigRepository,
-    private val fetcher: SourceFetcher = SourceFetcher()
+    private val fetcher: SourceFetcher = SourceFetcher(),
+    private val nodeSelector: FastNodeSelector = FastNodeSelector()
 ) {
 
     data class SourceSyncResult(
@@ -30,24 +32,35 @@ class SourceManager(
         if (!source.enabled) {
             return SourceSyncResult(source.id, source.name, false, error = "Source is disabled")
         }
-        if (source.sourceType != "URL" || source.url.isBlank()) {
+        if (source.sourceType != "URL") {
             return SourceSyncResult(source.id, source.name, false, error = "Local source cannot be fetched over network")
+        }
+        if (source.url.isBlank()) {
+            return SourceSyncResult(
+                source.id,
+                source.name,
+                false,
+                error = source.lastError ?: "Source URL is unavailable; secure storage could not unlock it."
+            )
         }
 
         return when (val result = fetcher.fetch(source.url)) {
             is SourceFetcher.FetchResult.Success -> {
                 try {
-                    val report = configRepository.ingestRawConfig(source.id, result.body)
+                    val report = configRepository.ingestRawConfig(source.id, result.body, nodeSelector = nodeSelector::select)
                     SourceSyncResult(
                         sourceId = source.id,
                         sourceName = source.name,
-                        success = report.validNodes.isNotEmpty() || report.duplicateCount > 0,
+                        success = report.anomalyWarning == null &&
+                            (report.validNodes.isNotEmpty() || report.duplicateCount > 0),
                         report = report,
-                        error = if (report.validNodes.isEmpty() && report.duplicateCount == 0) {
-                            report.invalidEntries.firstOrNull() ?: "No valid nodes extracted"
+                        error = report.anomalyWarning ?: if (report.validNodes.isEmpty() && report.duplicateCount == 0) {
+                            report.selectionSummary ?: report.invalidEntries.firstOrNull() ?: "No valid nodes extracted"
                         } else null
                     )
-                } catch (t: Throwable) {
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (t: Exception) {
                     val msg = t.message ?: "Processing error"
                     configRepository.recordSourceError(source.id, msg)
                     SourceSyncResult(source.id, source.name, false, error = msg)
@@ -60,15 +73,18 @@ class SourceManager(
         }
     }
 
-    suspend fun refreshAllEnabled(maxConcurrency: Int = 4): List<SourceSyncResult> = coroutineScope {
-        val semaphore = Semaphore(maxConcurrency.coerceIn(1, 8))
+    suspend fun refreshAllEnabled(maxConcurrency: Int = 2): List<SourceSyncResult> = coroutineScope {
+        // Each source scan uses bounded parallel probes. Limit simultaneous source scans too.
+        val semaphore = Semaphore(maxConcurrency.coerceIn(1, 3))
         val sources = configRepository.getAllSources().filter { it.enabled && it.sourceType == "URL" }
         sources.map { source ->
             async {
                 semaphore.withPermit {
                     try {
                         refreshSource(source)
-                    } catch (t: Throwable) {
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (t: Exception) {
                         val msg = t.message ?: "Unexpected failure"
                         configRepository.recordSourceError(source.id, msg)
                         SourceSyncResult(source.id, source.name, false, error = msg)
@@ -92,17 +108,20 @@ class SourceManager(
             autoUpdate = false
         )
         return try {
-            val report = configRepository.ingestRawConfig(sourceId, content)
+            val report = configRepository.ingestRawConfig(sourceId, content, nodeSelector = nodeSelector::select)
             SourceSyncResult(
                 sourceId = sourceId,
                 sourceName = name,
-                success = report.validNodes.isNotEmpty() || report.duplicateCount > 0,
+                success = report.anomalyWarning == null &&
+                    (report.validNodes.isNotEmpty() || report.duplicateCount > 0),
                 report = report,
-                error = if (report.validNodes.isEmpty() && report.duplicateCount == 0) {
-                    report.invalidEntries.firstOrNull() ?: "No valid nodes found"
+                error = report.anomalyWarning ?: if (report.validNodes.isEmpty() && report.duplicateCount == 0) {
+                    report.selectionSummary ?: report.invalidEntries.firstOrNull() ?: "No valid nodes found"
                 } else null
             )
-        } catch (t: Throwable) {
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (t: Exception) {
             val msg = t.message ?: "Import failed"
             configRepository.recordSourceError(sourceId, msg)
             SourceSyncResult(sourceId, name, false, error = msg)

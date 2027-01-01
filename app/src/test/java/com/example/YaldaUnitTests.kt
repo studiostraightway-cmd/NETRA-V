@@ -16,6 +16,8 @@ import com.example.security.LogRedactor
 import com.example.storage.ConnectionHistoryEntity
 import com.example.storage.ServerEntity
 import com.example.subscriptions.SourceFetcher
+import com.example.ui.components.OfflineWorldMapData
+import com.example.ui.components.ServerMapLocationResolver
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -25,6 +27,16 @@ import org.junit.Test
 import java.net.InetAddress
 
 class YaldaUnitTests {
+
+    @Test
+    fun parserRecognizesTuicAsUdpProtocolNotAnUnknownNode() {
+        val uri = "tuic://123e4567-e89b-12d3-a456-426614174000:secret@edge.example:443" +
+            "?congestion_control=bbr&udp_relay_mode=native&sni=cdn.example#TUIC"
+        val report = ConfigParser.parse(uri)
+        assertEquals(1, report.validNodes.size)
+        assertEquals(ProtocolType.TUIC, report.validNodes.first().protocol)
+        assertTrue(report.validNodes.first().tlsEnabled)
+    }
 
     @Test
     fun parseClashYaml_extractsValidDeduplicatesAndFlagsInvalid() {
@@ -92,6 +104,59 @@ class YaldaUnitTests {
         val (code, name) = ConfigNormalizer.inferCountry("Node-Alpha-01")
         assertEquals("UN", code)
         assertEquals("Unknown", name)
+    }
+
+    @Test
+    fun normalizer_recognizesInternationalFlagAndIsoCountryHints() {
+        assertEquals("JP", ConfigNormalizer.inferCountry("🇯🇵 Tokyo Premium").first)
+        assertEquals("Brazil", ConfigNormalizer.inferCountry("São Paulo Brazil Node").second)
+        assertEquals("BR", ConfigNormalizer.inferCountry("[br] Sao Paulo").first)
+        assertEquals("UN", ConfigNormalizer.inferCountry("Node-Alpha-01").first)
+    }
+
+    @Test
+    fun offlineServerMap_usesExplicitCityOrApproximateCountryAndBundledGeometry() {
+        val server = ServerEntity(
+            id = 101,
+            sourceId = 1,
+            fingerprint = "map-test-de",
+            name = "Germany node",
+            protocol = "VLESS",
+            host = "node.example",
+            port = 443,
+            encryptedRawConfig = "",
+            countryCode = "DE",
+            countryName = "Germany"
+        )
+        val countryPoint = ServerMapLocationResolver.resolve(server)
+        assertNotNull(countryPoint)
+        assertFalse(countryPoint!!.isCityLevel)
+        assertEquals("Germany", countryPoint.label)
+
+        val cityPoint = ServerMapLocationResolver.resolve(server.copy(name = "Frankfurt-01"))
+        assertNotNull(cityPoint)
+        assertTrue(cityPoint!!.isCityLevel)
+        assertEquals("Frankfurt", cityPoint.label)
+        assertEquals(50.11f, cityPoint.latitude, 0.05f)
+
+        val extendedCountry = ServerMapLocationResolver.resolve(
+            server.copy(
+                id = 102,
+                name = "Tanzania node",
+                countryCode = "TZ",
+                countryName = "Tanzania"
+            )
+        )
+        assertNotNull(extendedCountry)
+        assertFalse(extendedCountry!!.isCityLevel)
+        assertEquals("Tanzania", extendedCountry.label)
+
+        assertTrue(OfflineWorldMapData.rings.isNotEmpty())
+        assertTrue(OfflineWorldMapData.rings.all { ring ->
+            ring.size >= 6 && ring.size % 2 == 0 && ring.indices.all { i ->
+                if (i % 2 == 0) ring[i] in -180f..180f else ring[i] in -90f..90f
+            }
+        })
     }
 
     @Test

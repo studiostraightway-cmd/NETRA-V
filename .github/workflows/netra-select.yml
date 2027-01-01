@@ -1,0 +1,112 @@
+name: NETRA Select curated feeds and Pages
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main, "feature/**"]
+    paths:
+      - "services/netra-select/**"
+      - "site/**"
+      - ".github/workflows/netra-select.yml"
+      - "app/src/main/java/com/example/subscriptions/DefaultSources.kt"
+  schedule:
+    - cron: "17 */6 * * *"
+  push:
+    branches: [main, "feature/**"]
+    paths:
+      - "services/netra-select/**"
+      - "site/**"
+      - ".github/workflows/netra-select.yml"
+      - "app/src/main/java/com/example/subscriptions/DefaultSources.kt"
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: netra-select-publish
+  cancel-in-progress: false
+
+jobs:
+  test:
+    name: Validate NETRA Select parser and output policy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install parser dependency
+        run: python -m pip install --disable-pip-version-check -r services/netra-select/requirements.txt
+      - name: Run offline tests
+        working-directory: services/netra-select
+        run: python -m unittest discover -s tests -v
+
+  build-feed-preview:
+    name: Fetch and filter live feeds (preview only)
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install feed parser
+        run: python -m pip install --disable-pip-version-check -r services/netra-select/requirements.txt
+      - name: Build live NETRA Select preview
+        run: python services/netra-select/netra_select.py --output site
+      - name: Validate live preview
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          import yaml
+          summary = json.loads(Path("site/data/summary.json").read_text())
+          assert summary["selected_total"] >= 3
+          assert 0 <= summary["selected_yaml"] <= 30
+          assert 0 <= summary["selected_uri"] <= 30
+          assert summary["tcp_confirmed"] >= 3
+          feed = yaml.safe_load(Path("site/feeds/netra-select.yaml").read_text())
+          assert isinstance(feed, dict) and isinstance(feed.get("proxies"), list)
+          assert len(feed["proxies"]) <= 30
+          assert Path("site/index.html").is_file()
+          print(json.dumps(summary, ensure_ascii=False, indent=2))
+          PY
+      - name: Upload un-published NETRA Select preview
+        uses: actions/upload-artifact@v4
+        with:
+          name: NETRA-Select-site-preview
+          path: site/
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Build feeds and publish NETRA Select
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: [test, build-feed-preview]
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install feed parser
+        run: python -m pip install --disable-pip-version-check -r services/netra-select/requirements.txt
+      - name: Download validated NETRA Select preview
+        uses: actions/download-artifact@v4
+        with:
+          name: NETRA-Select-site-preview
+          path: site
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
+      - name: Upload site artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - name: Deploy Pages
+        uses: actions/deploy-pages@v4
+

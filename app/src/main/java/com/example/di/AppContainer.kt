@@ -35,7 +35,7 @@ class AppContainer(context: Context) {
     val settingsRepository = SettingsRepository(database.appSettingsDao())
     val historyRepository = HistoryRepository(database.connectionHistoryDao())
     val diagnosticsRepository = DiagnosticsRepository(database.diagnosticReportDao())
-    val backupManager = BackupManager(database)
+    val backupManager = BackupManager(database, secureStorage)
 
     val configRepository = ConfigRepository(database, secureStorage)
     val sourceFetcher = SourceFetcher()
@@ -48,15 +48,17 @@ class AppContainer(context: Context) {
     val networkMonitor = NetworkMonitor(appContext)
     val healthChecker = HealthChecker(database.serverHealthDao())
     val speedTester = com.example.network.SpeedTester()
+    val publicIpChecker = com.example.network.PublicIpChecker()
     val connectionManager = ConnectionManager(
         context = appContext,
         coreManager = coreManager,
         configRepository = configRepository,
         historyRepository = historyRepository,
+        settingsRepository = settingsRepository,
         networkMonitor = networkMonitor,
         scope = appScope
     )
 
     val securityCenter = SecurityCenter(appContext, secureStorage, coreManager)
-    val diagnosticEngine = DiagnosticEngine(networkMonitor, coreManager, diagnosticsRepository)
+    val diagnosticEngine = DiagnosticEngine(networkMonitor, coreManager, diagnosticsRepository, publicIpChecker)
 }
