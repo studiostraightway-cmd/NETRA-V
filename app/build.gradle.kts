@@ -10,6 +10,13 @@ plugins {
 
 // On clean CI runners use AGP's standard debug keystore unless AI Studio supplies its own.
 val customDebugKeystore = rootProject.file("debug.keystore")
+val releaseKeystorePath = System.getenv("KEYSTORE_PATH") ?: "${rootDir}/my-upload-key.jks"
+val releaseKeystoreFile = file(releaseKeystorePath)
+val releaseStorePassword = System.getenv("STORE_PASSWORD")
+val releaseKeyPassword = System.getenv("KEY_PASSWORD")
+val releaseKeyAlias = System.getenv("KEY_ALIAS") ?: "netra-upload"
+val hasPersistentReleaseKey = releaseKeystoreFile.isFile &&
+  !releaseStorePassword.isNullOrBlank() && !releaseKeyPassword.isNullOrBlank()
 val configuredAuthBaseUrl = providers.gradleProperty("NETRA_AUTH_BASE_URL")
   .orElse(providers.environmentVariable("NETRA_AUTH_BASE_URL"))
   .getOrElse("")
@@ -49,8 +56,8 @@ android {
       val keystorePath = System.getenv("KEYSTORE_PATH") ?: "${rootDir}/my-upload-key.jks"
       storeFile = file(keystorePath)
       storePassword = System.getenv("STORE_PASSWORD")
-      keyAlias = "upload"
-      keyPassword = System.getenv("KEY_PASSWORD")
+      keyAlias = releaseKeyAlias
+      keyPassword = releaseKeyPassword
     }
     if (customDebugKeystore.isFile) {
       create("debugConfig") {
@@ -79,7 +86,9 @@ android {
       initWith(getByName("release"))
       // A locally/CI-installable optimized build without requiring a paid or private signing service.
       // For Play distribution, replace this with the owner's persistent release keystore.
-      signingConfig = signingConfigs.getByName("debug")
+      // Use one persistent owner-controlled key whenever it is configured.
+      // PR/feature builds may fall back to the runner debug key for CI validation only.
+      signingConfig = signingConfigs.getByName(if (hasPersistentReleaseKey) "release" else "debug")
       isDebuggable = false
       isJniDebuggable = false
       isMinifyEnabled = true
