@@ -148,9 +148,9 @@ class HealthChecker(
     suspend fun probeBatch(
         servers: List<ServerEntity>,
         maxConcurrency: Int = 5,
-        onProgress: ((done: Int, total: Int) -> Unit)? = null,
         samples: Int = 3,
-        timeoutMs: Int = 2_500
+        timeoutMs: Int = 2_500,
+        onProgress: ((done: Int, total: Int) -> Unit)? = null
     ): Map<Long, HealthMeasurement> = coroutineScope {
         val semaphore = Semaphore(maxConcurrency.coerceIn(1, 24))
         var completed = 0
