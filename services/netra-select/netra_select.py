@@ -329,7 +329,6 @@ def build_selection(candidates: list[Candidate]):
         "selected_total":total,
         "udp_quic_unverified":sum(1 for v in selected.values() for c in v if not c.tcp_testable),
         "selected_by_source":selected_by_source,
-        "score_location":"GitHub Actions runner; preliminary filter only",
         "sources_used":[],
         "sources_failed":[],
         "quality_note":"TCP reachability and short-term RTT/jitter/loss samples only. Not proxy authentication, VPN throughput, privacy, exit-IP reputation, or a guarantee for every user's ISP route."
