@@ -3,6 +3,7 @@ package com.example.subscriptions
 import com.example.configuration.ClashRuntimeConfigBuilder
 import com.example.configuration.NodeSelectionResult
 import com.example.configuration.ParsedNode
+import com.example.configuration.ProtocolType
 import com.example.configuration.SelectedNode
 import com.example.network.HealthChecker
 import kotlinx.coroutines.CancellationException
@@ -152,7 +153,7 @@ class FastNodeSelector(
         } else ""
         NodeSelectionResult(
             selected = selected.take(cap),
-            summary = "Scanned ${scannedTcpCount}/${compatibleTcp.size} Concord-compatible TCP candidates (${tcpNodes.size} TCP candidates total); ${unsupportedSampled} unsupported sampled config(s) skipped; confirmed ${rankedTcp.size}; top-ranked ${rankedTcp.size} plus ${udpReserve.size} UDP/QUIC fallback candidate(s).$udpNote"
+            summary = "Scanned ${scannedTcpCount}/${compatibleTcp.size} Concord-compatible TCP candidates (${tcpNodes.size} TCP candidates total); ${unsupportedSampled} unsupported sampled config(s) skipped; confirmed ${rankedTcp.size}; top-ranked ${rankedTcp.size} plus ${udpReserve.size} UDP/QUIC fallback candidate(s); maximum 30 per source.$udpNote"
         )
     }
 
@@ -232,7 +233,7 @@ class FastNodeSelector(
     }
 
     private fun isRuntimeCompatible(node: ParsedNode): Boolean {
-        if (node.rawConfig.isBlank()) return false
+        if (node.protocol == ProtocolType.UNKNOWN || node.rawConfig.isBlank()) return false
         return ClashRuntimeConfigBuilder.build(
             rawProxyBlock = node.rawConfig,
             nodeName = node.name,

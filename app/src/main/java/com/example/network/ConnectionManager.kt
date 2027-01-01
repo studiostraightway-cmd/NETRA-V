@@ -124,7 +124,24 @@ class ConnectionManager(
                 )
                 .firstOrNull()
         } else {
-            allServers.firstOrNull { it.id == settings.selectedServerId } ?: allServers.firstOrNull { it.isValid }
+            val selected = allServers.firstOrNull { it.id == settings.selectedServerId }
+            val selectedStillEligible = selected?.takeIf {
+                it.isValid &&
+                    it.cooldownUntil <= System.currentTimeMillis() &&
+                    (it.healthStatus != "UNREACHABLE" || it.isLastSuccessful)
+            }
+            selectedStillEligible ?: allServers.asSequence()
+                .filter {
+                    it.isValid &&
+                        it.cooldownUntil <= System.currentTimeMillis() &&
+                        (it.healthStatus != "UNREACHABLE" || it.isLastSuccessful)
+                }
+                .sortedWith(
+                    compareByDescending<ServerEntity> { it.isLastSuccessful }
+                        .thenByDescending { it.compositeScore }
+                        .thenBy { it.latencyMs ?: Int.MAX_VALUE }
+                )
+                .firstOrNull()
         }
 
         val ksConfig = KillSwitchConfig(
