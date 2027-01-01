@@ -64,7 +64,7 @@ object ConfigNormalizer {
         val lower = label.lowercase(Locale.US)
 
         // Prefer an explicit flag: unlike a short text token it is an unambiguous country hint.
-        val flagMatch = Regex("""([\\uD83C][\\uDDE6-\\uDDFF]){2}""").find(label)
+        val flagMatch = Regex("""([\uD83C][\uDDE6-\uDDFF]){2}""").find(label)
         if (flagMatch != null) {
             val codePoints = flagMatch.value.codePoints().toArray()
             if (codePoints.size == 2) {
@@ -95,7 +95,7 @@ object ConfigNormalizer {
             .sortedByDescending { it.second.length }
         for ((code, countryName) in isoCountries) {
             if (lower.contains(countryName.lowercase(Locale.US))) return code to countryName
-            if (Regex("""\\[${code.lowercase(Locale.US)}\\]""").containsMatchIn(lower)) {
+            if (Regex("""\[${code.lowercase(Locale.US)}\]""").containsMatchIn(lower)) {
                 return code to countryName
             }
         }
