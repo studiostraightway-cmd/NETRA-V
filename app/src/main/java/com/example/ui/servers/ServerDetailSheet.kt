@@ -13,6 +13,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.NetworkCheck
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material3.Button
@@ -65,7 +66,8 @@ fun ServerDetailSheet(
     onDismiss: () -> Unit,
     onSelect: () -> Unit,
     onProbeSingle: () -> Unit,
-    onOpenSpeedTest: () -> Unit
+    onOpenSpeedTest: () -> Unit,
+    onDelete: () -> Unit
 ) {
     val weights = SmartSelector.Weights.fromSettings(settings).normalized()
     val rttSeries = healthHistory.reversed().mapNotNull { it.latencyMs?.toFloat() }
@@ -210,6 +212,13 @@ fun ServerDetailSheet(
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
             }
 
+            Text(
+                if (strings.isRtl) "وضعیت بالا فقط دسترسی شبکه را می‌سنجد؛ عبور واقعی اینترنت از تونل باید پس از اتصال بررسی شود."
+                else "The status above checks network reachability only; real traffic through the VPN must be verified after connecting.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -240,6 +249,14 @@ fun ServerDetailSheet(
                 ) {
                     Icon(Icons.Rounded.Speed, contentDescription = strings.weightSpeed, modifier = Modifier.size(18.dp))
                 }
+            }
+            OutlinedButton(
+                onClick = onDelete,
+                modifier = Modifier.fillMaxWidth().testTag("detail_delete_server_button")
+            ) {
+                Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.size(6.dp))
+                Text(if (strings.isRtl) "حذف کانفیگ از این دستگاه" else "Remove config from this device")
             }
         }
     }
