@@ -62,18 +62,41 @@ object ConfigNormalizer {
      */
     fun inferCountry(label: String): Pair<String, String> {
         val lower = label.lowercase(Locale.US)
-        for (hint in countryHints) {
-            val matched = hint.tokens.any { token ->
-                val clean = token.trim().trim('[', ']', '-')
-                if (clean.length in 2..3 && clean.all { it in 'a'..'z' }) {
-                    // Require non-letter boundaries so "node-alpha" never matches "de-"
-                    Regex("""(^|[^a-z])${Regex.escape(clean)}([^a-z]|$)""").containsMatchIn(lower)
-                } else {
-                    lower.contains(token)
+
+        // Prefer an explicit flag: unlike a short text token it is an unambiguous country hint.
+        val flagMatch = Regex("""([\\uD83C][\\uDDE6-\\uDDFF]){2}""").find(label)
+        if (flagMatch != null) {
+            val codePoints = flagMatch.value.codePoints().toArray()
+            if (codePoints.size == 2) {
+                val code = codePoints.map { (it - 0x1F1E6 + 'A'.code).toChar() }.joinToString("")
+                if (code in Locale.getISOCountries()) {
+                    return code to Locale("", code).getDisplayCountry(Locale.ENGLISH)
                 }
             }
-            if (matched) {
+        }
+
+        // Keep curated city aliases for common node labels, then cover every ISO country name.
+        for (hint in countryHints) {
+            if (hint.tokens.any { token ->
+                    val clean = token.trim().trim('[', ']', '-')
+                    if (clean.length in 2..3 && clean.all { it in 'a'..'z' }) {
+                        Regex("""(^|[^a-z])${Regex.escape(clean)}([^a-z]|$)""").containsMatchIn(lower)
+                    } else {
+                        lower.contains(token)
+                    }
+                }) {
                 return hint.code to hint.name
+            }
+        }
+
+        val isoCountries = Locale.getISOCountries().asSequence()
+            .map { code -> code to Locale("", code).getDisplayCountry(Locale.ENGLISH) }
+            .filter { it.second.isNotBlank() }
+            .sortedByDescending { it.second.length }
+        for ((code, countryName) in isoCountries) {
+            if (lower.contains(countryName.lowercase(Locale.US))) return code to countryName
+            if (Regex("""\\[${code.lowercase(Locale.US)}\\]""").containsMatchIn(lower)) {
+                return code to countryName
             }
         }
         return "UN" to "Unknown"
