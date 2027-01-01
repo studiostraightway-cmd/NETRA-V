@@ -362,6 +362,12 @@ class ConnectionManager(
                 return@withLock
             }
 
+            if (cancelConnectRequested) {
+                runCatching { coreManager.stop() }
+                runCatching { context.startService(YaldaVpnService.stopTunnelIntent(context)) }
+                return@withLock
+            }
+
             configRepository.markLastSuccessful(chosen.id)
             configRepository.updateServerHealth(chosen.copy(consecutiveFailures = 0, cooldownUntil = 0L))
             _state.value = ConnectionUiState(
