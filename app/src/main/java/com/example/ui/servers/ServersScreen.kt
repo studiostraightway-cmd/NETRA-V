@@ -64,6 +64,13 @@ import com.example.ui.theme.YaldaEmerald
 import com.example.ui.theme.YaldaMoonCyan
 import kotlin.math.roundToInt
 
+private fun resolvedCountry(server: ServerEntity): Pair<String, String> {
+    if (server.countryCode.isNotBlank() && !server.countryCode.equals("UN", true) &&
+        server.countryName.isNotBlank() && !server.countryName.equals("Unknown", true)
+    ) return server.countryCode to server.countryName
+    return ConfigNormalizer.inferCountry(server.name)
+}
+
 @Composable
 fun ServersScreen(
     strings: AppStrings,
@@ -99,7 +106,7 @@ fun ServersScreen(
     var onlyTcpReachable by remember { mutableStateOf(false) }
 
     val countries by remember(servers) {
-        derivedStateOf { servers.map { it.countryCode }.distinct().sorted() }
+        derivedStateOf { servers.map { resolvedCountry(it).first }.distinct().sorted() }
     }
     val protocols by remember(servers) {
         derivedStateOf { servers.map { it.protocol }.distinct().sorted() }
@@ -110,9 +117,9 @@ fun ServersScreen(
                 val matchesSearch = search.isBlank() ||
                     s.name.contains(search, ignoreCase = true) ||
                     s.host.contains(search, ignoreCase = true) ||
-                    s.countryName.contains(search, ignoreCase = true) ||
+                    resolvedCountry(s).second.contains(search, ignoreCase = true) ||
                     s.protocol.contains(search, ignoreCase = true)
-                val matchesCountry = countryFilter == null || s.countryCode == countryFilter
+                val matchesCountry = countryFilter == null || resolvedCountry(s).first == countryFilter
                 val matchesProto = protocolFilter == null || s.protocol == protocolFilter
                 val matchesHealth = when {
                     onlyUnreachable -> s.healthStatus.equals("UNREACHABLE", ignoreCase = true)
@@ -316,7 +323,7 @@ fun ServersScreen(
                 )
             } else {
                 val countryGroups = remember(filtered) {
-                    filtered.groupBy { it.countryCode to it.countryName }
+                    filtered.groupBy { resolvedCountry(it) }
                         .toList()
                         .sortedWith(
                             compareBy<Pair<Pair<String, String>, List<ServerEntity>>>(
@@ -480,7 +487,8 @@ private fun ServerRowCard(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.weight(1f)
                 ) {
-                    Text(ConfigNormalizer.flagEmoji(server.countryCode), style = MaterialTheme.typography.titleLarge)
+                    val country = resolvedCountry(server)
+                    Text(ConfigNormalizer.flagEmoji(country.first), style = MaterialTheme.typography.titleLarge)
                     Column(modifier = Modifier.weight(1f)) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text(
@@ -500,7 +508,7 @@ private fun ServerRowCard(
                             }
                         }
                         Text(
-                            text = "${server.protocol} • ${server.network.uppercase()} • ${server.countryName}",
+                            text = "${server.protocol} • ${server.network.uppercase()} • ${country.second}",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1
