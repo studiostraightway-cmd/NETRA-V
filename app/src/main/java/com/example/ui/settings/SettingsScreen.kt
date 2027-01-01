@@ -54,6 +54,7 @@ import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.NetraThemeChoices
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
+import kotlin.math.abs
 
 @Composable
 fun SettingsScreen(
@@ -75,6 +76,14 @@ fun SettingsScreen(
     var socksInput by remember(settings.socksPort) { mutableStateOf(settings.socksPort.toString()) }
     var httpInput by remember(settings.httpPort) { mutableStateOf(settings.httpPort.toString()) }
     var showLogsDialog by remember { mutableStateOf(false) }
+    val isSpeedProfile = settings.weightLatency >= 40f && settings.weightSpeed >= 20f
+    val isBalancedProfile = abs(settings.weightStability - 30f) < 0.1f &&
+        abs(settings.weightLatency - 25f) < 0.1f &&
+        abs(settings.weightPacketLoss - 20f) < 0.1f &&
+        abs(settings.weightSpeed - 15f) < 0.1f &&
+        abs(settings.weightHistory - 10f) < 0.1f
+    val isProtectionProfile = settings.killSwitchEnabled && settings.dnsProtectionEnabled &&
+        settings.ipv6Policy == "BLOCK" && settings.weightStability >= 38f && settings.weightSpeed <= 6f
 
     val restoreLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -276,7 +285,7 @@ fun SettingsScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     FilterChip(
-                        selected = false,
+                        selected = isSpeedProfile,
                         onClick = {
                             onUpdateSettings {
                                 it.copy(
@@ -292,7 +301,7 @@ fun SettingsScreen(
                         modifier = Modifier.weight(1f).testTag("profile_speed")
                     )
                     FilterChip(
-                        selected = false,
+                        selected = isBalancedProfile,
                         onClick = {
                             onUpdateSettings {
                                 it.copy(
@@ -308,7 +317,7 @@ fun SettingsScreen(
                         modifier = Modifier.weight(1f).testTag("profile_balanced")
                     )
                     FilterChip(
-                        selected = false,
+                        selected = isProtectionProfile,
                         onClick = {
                             onUpdateSettings {
                                 it.copy(
