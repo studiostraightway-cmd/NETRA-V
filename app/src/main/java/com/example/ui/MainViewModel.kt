@@ -10,6 +10,8 @@ import com.example.network.ConnectionPhase
 import com.example.network.ConnectionUiState
 import com.example.network.NetworkSnapshot
 import com.example.network.SmartSelector
+import com.example.network.BestLocationAdvisor
+import com.example.network.BestLocationRecommendation
 import com.example.security.SecurityCheckItem
 import com.example.storage.AppSettingsEntity
 import com.example.storage.ConfigurationEntity
@@ -128,7 +130,7 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
             }
             val currentSettings = container.settingsRepository.get()
             container.updateScheduler.start(currentSettings.backgroundMonitoring)
-            container.connectionManager.startNetworkObserver { settings.value }
+            container.connectionManager.startNetworkObserver { container.settingsRepository.get() }
             refreshSecurityAudit()
             refreshLogs()
         }
@@ -421,7 +423,9 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
                 }
                 val tcpServers = allServers.filter(::supportsTcpPreflight)
                 val udpServers = allServers.size - tcpServers.size
-                val weights = SmartSelector.Weights.fromSettings(container.settingsRepository.get())
+                val currentSettings = container.settingsRepository.get()
+                val currentNetwork = container.networkMonitor.readCurrentSnapshot()
+                val weights = BestLocationAdvisor.weightsFor(currentSettings, currentNetwork)
 
                 // Stage 1: one fast real TCP connect per TCP-capable node, highly parallel.
                 val quickResults: Map<Long, com.example.network.HealthChecker.HealthMeasurement> =
@@ -464,18 +468,19 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
 
                     val latest = container.configRepository.getAllServers()
                     val settings = container.settingsRepository.get()
-                    val best = SmartSelector.selectBest(
+                    val best = BestLocationAdvisor.recommend(
                         servers = latest,
-                        weights = weights,
-                        currentServerId = settings.selectedServerId
+                        settings = settings,
+                        network = container.networkMonitor.readCurrentSnapshot()
                     )
                     if (best != null) {
                         container.configRepository.updateServerHealth(best.server)
                         container.settingsRepository.update { it.copy(selectedServerId = best.server.id) }
-                        val protocolHint = if (best.server.protocol in setOf("HYSTERIA2", "TUIC", "WIREGUARD")) {
-                            " • قبلاً موفق؛ بدون تست TCP"
-                        } else ""
-                        postMessage("انتخاب هوشمند: ${best.server.name} • ${best.server.latencyMs ?: "—"} ms$protocolHint")
+                        val evidenceHint = when (best.evidence) {
+                            BestLocationRecommendation.Evidence.PREVIOUSLY_CONNECTED -> " • اتصال موفق قبلی"
+                            BestLocationRecommendation.Evidence.TCP_REACHABLE -> " • پاسخ‌گویی TCP؛ تونل باید جداگانه تأیید شود"
+                        }
+                        postMessage("بهترین مسیر برای شبکه فعلی: ${best.server.countryName} • ${best.server.name} • ${best.server.latencyMs ?: "—"} ms$evidenceHint")
                     } else {
                         postMessage("هیچ نود قابل‌رتبه‌بندی پیدا نشد؛ نودهای UDP نیاز به اتصال بومی موفق دارند.")
                     }
@@ -654,8 +659,12 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
 
     fun updateSettings(transform: (AppSettingsEntity) -> AppSettingsEntity) {
         viewModelScope.launch {
+            val previous = container.settingsRepository.get()
             val updated = container.settingsRepository.update(transform)
             container.updateScheduler.start(updated.backgroundMonitoring)
+            if (!previous.autoConnect && updated.autoConnect) {
+                container.connectionManager.onAutoConnectEnabled(updated)
+            }
             refreshSecurityAudit()
         }
     }
