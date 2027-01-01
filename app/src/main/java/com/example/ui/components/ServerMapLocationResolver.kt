@@ -90,7 +90,7 @@ object ServerMapLocationResolver {
             ConfigNormalizer.inferCountry(server.name)
         } else storedCode to server.countryName
         val code = inferred.first
-        val center = countryCenters[code] ?: return null
+        val center = countryCenters[code] ?: CountryMapData.labelPoints[code] ?: return null
         val labelCountry = inferred.second.takeIf { it.isNotBlank() && !it.equals("Unknown", true) }
             ?: code
         return ServerGeoPoint(center.first, center.second, labelCountry, isCityLevel = false)
