@@ -23,6 +23,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.CancellationException
@@ -32,6 +33,15 @@ import kotlinx.coroutines.launch
 enum class AppDestination {
     DASHBOARD, SERVERS, SOURCES, DIAGNOSTICS, REPORTS, SETTINGS, HELP
 }
+
+data class PublicIpUiState(
+    val currentIp: String? = null,
+    val previousIp: String? = null,
+    val isLoading: Boolean = false,
+    val viaVpn: Boolean = false,
+    val error: String? = null,
+    val lastUpdatedAt: Long = 0L
+)
 
 class MainViewModel(private val container: AppContainer) : ViewModel() {
 
@@ -53,6 +63,9 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
     val connectionState: StateFlow<ConnectionUiState> = container.connectionManager.state
     val coreStatus: StateFlow<CoreStatus> = container.coreManager.status
     val networkState: StateFlow<NetworkSnapshot> = container.networkMonitor.state
+
+    private val _publicIpState = MutableStateFlow(PublicIpUiState(isLoading = true))
+    val publicIpState: StateFlow<PublicIpUiState> = _publicIpState.asStateFlow()
 
     private var probeJob: Job? = null
 
@@ -104,6 +117,33 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
             container.connectionManager.startNetworkObserver { settings.value }
             refreshSecurityAudit()
             refreshLogs()
+        }
+        viewModelScope.launch {
+            refreshPublicIpState(viaVpn = false, clearPrevious = true)
+            var previousPhase = connectionState.value.phase
+            connectionState.collect { snapshot ->
+                val phase = snapshot.phase
+                if (phase == ConnectionPhase.CONNECTING && previousPhase != ConnectionPhase.CONNECTING) {
+                    val baseline = _publicIpState.value.currentIp
+                        ?: container.publicIpChecker.fetch(proxyPort = null)
+                    _publicIpState.value = _publicIpState.value.copy(
+                        currentIp = baseline,
+                        previousIp = baseline,
+                        viaVpn = false,
+                        isLoading = false,
+                        error = null,
+                        lastUpdatedAt = if (baseline != null) System.currentTimeMillis() else _publicIpState.value.lastUpdatedAt
+                    )
+                } else if (phase == ConnectionPhase.CONNECTED && previousPhase != ConnectionPhase.CONNECTED) {
+                    kotlinx.coroutines.delay(900L)
+                    refreshPublicIpState(viaVpn = true)
+                } else if (phase == ConnectionPhase.DISCONNECTED && previousPhase != ConnectionPhase.DISCONNECTED) {
+                    refreshPublicIpState(viaVpn = false, clearPrevious = true)
+                } else if (phase == ConnectionPhase.ERROR && previousPhase != ConnectionPhase.ERROR) {
+                    refreshPublicIpState(viaVpn = false, clearPrevious = true)
+                }
+                previousPhase = phase
+            }
         }
     }
 
@@ -175,11 +215,17 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
                 postMessage("Speed test cancelled: consent required")
                 return@launch
             }
+            val active = connectionState.value.activeServer
+            if (connectionState.value.phase != ConnectionPhase.CONNECTED || active?.id != server.id) {
+                postMessage("برای سنجش سرعت واقعی، ابتدا همین سرور را انتخاب و به آن متصل شوید.")
+                return@launch
+            }
             _isRunningSpeedTest.value = true
-            _speedTestStage.value = "Starting bounded test (max ${st.speedTestLimitMb} MB)…"
+            _speedTestStage.value = "Starting bounded VPN-routed test (max ${st.speedTestLimitMb} MB)…"
             val res = container.speedTester.runBoundedTest(
                 limitMb = st.speedTestLimitMb,
                 userConsented = true,
+                proxyPort = st.socksPort,
                 onStage = { stage -> _speedTestStage.value = stage }
             )
             if (res.success) {
@@ -205,6 +251,31 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
         }
     }
 
+    fun refreshPublicIpNow() {
+        viewModelScope.launch {
+            val viaVpn = connectionState.value.phase == ConnectionPhase.CONNECTED
+            refreshPublicIpState(viaVpn = viaVpn)
+        }
+    }
+
+    private suspend fun refreshPublicIpState(viaVpn: Boolean, clearPrevious: Boolean = false) {
+        val prior = _publicIpState.value
+        _publicIpState.value = prior.copy(isLoading = true, viaVpn = viaVpn, error = null)
+        val port = if (viaVpn) container.settingsRepository.get().socksPort else null
+        val ip = container.publicIpChecker.fetch(proxyPort = port)
+        _publicIpState.value = _publicIpState.value.copy(
+            currentIp = ip,
+            previousIp = if (clearPrevious) null else prior.previousIp,
+            isLoading = false,
+            viaVpn = viaVpn,
+            error = if (ip == null) {
+                if (viaVpn) "از طریق سرور انتخاب‌شده پاسخ IP دریافت نشد."
+                else "سرویس نمایش IP در دسترس نیست."
+            } else null,
+            lastUpdatedAt = if (ip != null) System.currentTimeMillis() else prior.lastUpdatedAt
+        )
+    }
+
     fun clearBanner() {
         _bannerMessage.value = null
     }
@@ -221,7 +292,10 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
                     container.connectionManager.disconnect()
                 }
                 ConnectionPhase.ERROR -> {
-                    container.connectionManager.disconnect(reason = "ERROR_CLEARED")
+                    container.connectionManager.disconnect(reason = "RETRY_AFTER_ERROR")
+                    val st = container.settingsRepository.get()
+                    val chosen = st.selectedServerId?.let { id -> container.configRepository.getServerById(id) }
+                    container.connectionManager.connect(chosen, st)
                 }
                 ConnectionPhase.DISCONNECTED -> {
                     val st = container.settingsRepository.get()
@@ -231,6 +305,25 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
                 ConnectionPhase.DISCONNECTING -> { /* Wait for active teardown */ }
             }
             refreshSecurityAudit()
+        }
+    }
+
+    fun deleteServer(server: ServerEntity) {
+        viewModelScope.launch {
+            val active = connectionState.value.activeServer
+            val phase = connectionState.value.phase
+            if (phase in setOf(ConnectionPhase.CONNECTED, ConnectionPhase.CONNECTING, ConnectionPhase.RECOVERING) &&
+                active?.id == server.id
+            ) {
+                postMessage("برای حذف سرور در حال استفاده، ابتدا اتصال را قطع کنید.")
+                return@launch
+            }
+            container.configRepository.deleteServer(server.id)
+            val st = container.settingsRepository.get()
+            if (st.selectedServerId == server.id) {
+                container.settingsRepository.update { it.copy(selectedServerId = null) }
+            }
+            postMessage("کانفیگ «${server.name}» از فهرست این دستگاه حذف شد.")
         }
     }
 

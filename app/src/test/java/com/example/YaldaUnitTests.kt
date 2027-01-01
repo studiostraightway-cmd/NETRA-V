@@ -95,6 +95,14 @@ class YaldaUnitTests {
     }
 
     @Test
+    fun normalizer_recognizesInternationalFlagAndIsoCountryHints() {
+        assertEquals("JP", ConfigNormalizer.inferCountry("🇯🇵 Tokyo Premium").first)
+        assertEquals("Brazil", ConfigNormalizer.inferCountry("São Paulo Brazil Node").second)
+        assertEquals("BR", ConfigNormalizer.inferCountry("[br] Sao Paulo").first)
+        assertEquals("UN", ConfigNormalizer.inferCountry("Node-Alpha-01").first)
+    }
+
+    @Test
     fun smartSelector_scoresAndAppliesCooldownAndHysteresis() {
         val now = 100_000L
         val fastStable = ServerEntity(

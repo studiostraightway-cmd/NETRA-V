@@ -7,6 +7,8 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.util.concurrent.TimeUnit
+import java.net.InetSocketAddress
+import java.net.Proxy
 
 /**
  * Real, bounded HTTPS download/upload throughput test with strict byte caps.
@@ -33,6 +35,7 @@ class SpeedTester(
     suspend fun runBoundedTest(
         limitMb: Int,
         userConsented: Boolean,
+        proxyPort: Int? = null,
         onStage: ((String) -> Unit)? = null
     ): SpeedTestResult = withContext(Dispatchers.IO) {
         if (!userConsented) {
@@ -44,6 +47,17 @@ class SpeedTester(
                 error = "User consent required before running data-consuming speed test."
             )
         }
+
+        if (proxyPort != null && proxyPort !in 1024..65535) {
+            return@withContext SpeedTestResult(false, null, null, 0L, "Invalid local SOCKS proxy port.")
+        }
+        // The app is excluded from Android's VPN TUN; explicitly route speed tests
+        // through Concord's local SOCKS inbound when testing an active server.
+        val testClient = if (proxyPort != null) {
+            client.newBuilder()
+                .proxy(Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", proxyPort)))
+                .build()
+        } else client
 
         // Strict cap: share budget 70% download / 30% upload, hard-bounded to [256 KB .. 10 MB]
         val totalCapBytes = (limitMb.coerceIn(1, 20) * 1024L * 1024L).coerceAtMost(10L * 1024L * 1024L)
@@ -66,7 +80,7 @@ class SpeedTester(
                 .build()
             val startNs = System.nanoTime()
             var readTotal = 0L
-            client.newCall(req).execute().use { resp ->
+            testClient.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) {
                     lastError = "Download endpoint HTTP ${resp.code}"
                 } else {

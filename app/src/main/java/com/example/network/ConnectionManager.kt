@@ -69,6 +69,7 @@ class ConnectionManager(
     private var recoveryJob: Job? = null
     private var activeHistoryId: Long? = null
     private var lastSettings: AppSettingsEntity = AppSettingsEntity()
+    @Volatile private var cancelConnectRequested = false
 
     private val _state = MutableStateFlow(ConnectionUiState())
     val state: StateFlow<ConnectionUiState> = _state.asStateFlow()
@@ -95,6 +96,8 @@ class ConnectionManager(
         attempt: Int = 1,
         isRecovery: Boolean = false
     ) = mutex.withLock {
+        if (cancelConnectRequested) return@withLock
+        if (!isRecovery) cancelConnectRequested = false
         lastSettings = settings
         if (_state.value.phase == ConnectionPhase.CONNECTING && !isRecovery) return@withLock
         if (!isRecovery) {
@@ -173,6 +176,7 @@ class ConnectionManager(
 
         // Ensure core is initialized and genuinely check native availability
         val initStatus = coreManager.initialize()
+        if (cancelConnectRequested) return@withLock
         if (initStatus.state == CoreState.NATIVE_LIBRARY_MISSING) {
             val honestError = if (isFa) {
                 "هسته بومی Rust (فایل libconcord.so) در این نسخه از APK وجود ندارد؛ بنابراین تونل رمزنگاری‌شده واقعی نمی‌تواند برقرار شود. مدیریت سرورها، تست واقعی TCP/DNS، انتخاب هوشمند و گزارش‌ها کاملاً فعال هستند."
@@ -239,7 +243,7 @@ class ConnectionManager(
             (settings.connectionTimeoutSec.coerceIn(5, 15) * 1000L)
         ) {
             var current = YaldaVpnService.serviceState.value
-            while (!(current.isRunning && current.tunFd >= 0) && current.lastError == null) {
+            while (!(current.isRunning && current.tunFd >= 0) && current.lastError == null && !cancelConnectRequested) {
                 delay(100L)
                 current = YaldaVpnService.serviceState.value
             }
@@ -247,6 +251,10 @@ class ConnectionManager(
         }
 
         val tunFd = tunState?.tunFd ?: -1
+        if (cancelConnectRequested) {
+            runCatching { context.startService(YaldaVpnService.stopTunnelIntent(context)) }
+            return@withLock
+        }
         if (tunFd < 0) {
             val errMsg = tunState?.lastError ?: if (isFa) {
                 "راه‌اندازی رابط شبکه تونل (TUN) ناموفق بود. لطفاً مجوز VPN را بررسی کنید و دوباره تلاش نمایید."
@@ -288,6 +296,10 @@ class ConnectionManager(
         }
 
         val validation = coreManager.validateConfig(runtimeConfig, chosen.protocol)
+        if (cancelConnectRequested) {
+            runCatching { context.startService(YaldaVpnService.stopTunnelIntent(context)) }
+            return@withLock
+        }
         if (!validation.valid) {
             val error = LogRedactor.redact(validation.message)
             runCatching { context.startService(YaldaVpnService.stopTunnelIntent(context)) }
@@ -314,6 +326,11 @@ class ConnectionManager(
             )
         )
 
+        if (cancelConnectRequested) {
+            runCatching { coreManager.stop() }
+            runCatching { context.startService(YaldaVpnService.stopTunnelIntent(context)) }
+            return@withLock
+        }
         if (coreResult.state == CoreState.RUNNING) {
             runCatching {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -345,6 +362,12 @@ class ConnectionManager(
                 return@withLock
             }
 
+            if (cancelConnectRequested) {
+                runCatching { coreManager.stop() }
+                runCatching { context.startService(YaldaVpnService.stopTunnelIntent(context)) }
+                return@withLock
+            }
+
             configRepository.markLastSuccessful(chosen.id)
             configRepository.updateServerHealth(chosen.copy(consecutiveFailures = 0, cooldownUntil = 0L))
             _state.value = ConnectionUiState(
@@ -372,7 +395,7 @@ class ConnectionManager(
                 lastError = err,
                 killSwitchState = KillSwitchPolicy.evaluate(ksConfig, tunnelActive = false, isRecovering = settings.killSwitchEnabled && isRecovery)
             )
-            if (settings.autoReconnect &&
+            if (!cancelConnectRequested && settings.autoReconnect &&
                 coreResult.state != CoreState.NATIVE_LIBRARY_MISSING &&
                 recoveryPolicy.shouldRetry(attempt)
             ) {
@@ -381,7 +404,16 @@ class ConnectionManager(
         }
     }
 
-    suspend fun disconnect(reason: String = "USER_DISCONNECT") = mutex.withLock {
+    suspend fun disconnect(reason: String = "USER_DISCONNECT") {
+        if (_state.value.phase in setOf(ConnectionPhase.CONNECTING, ConnectionPhase.RECOVERING)) {
+            cancelConnectRequested = true
+            _state.value = _state.value.copy(
+                phase = ConnectionPhase.DISCONNECTING,
+                statusMessage = "Cancelling connection…",
+                lastError = null
+            )
+        }
+        mutex.withLock {
         recoveryJob?.cancel()
         recoveryJob = null
         tickerJob?.cancel()
@@ -432,6 +464,8 @@ class ConnectionManager(
             statusMessage = "Disconnected",
             killSwitchState = KillSwitchPolicy.evaluate(ksConfig, tunnelActive = false, isRecovering = false)
         )
+        cancelConnectRequested = false
+        }
     }
 
     fun triggerRecovery(reason: String, settings: AppSettingsEntity, nextAttempt: Int = 1) {

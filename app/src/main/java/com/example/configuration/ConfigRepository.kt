@@ -4,6 +4,7 @@ import androidx.room.withTransaction
 import com.example.security.LogRedactor
 import com.example.security.SecureStorage
 import com.example.storage.ConfigurationEntity
+import com.example.storage.ExcludedServerEntity
 import com.example.storage.ServerEntity
 import com.example.storage.SourceEntity
 import com.example.storage.YaldaDatabase
@@ -128,6 +129,9 @@ class ConfigRepository(
             previousBytes = previousConfig?.byteSize ?: 0
         )
 
+        val excludedFingerprints = db.serverDao().getExcludedFingerprints().toSet()
+        val availableNodes = report.validNodes.filterNot { it.fingerprint in excludedFingerprints }
+
         val now = System.currentTimeMillis()
         val acceptance = SourceUpdatePolicy.evaluate(report, source.validCount, allowAnomalyOverride)
         if (!acceptance.accepted) {
@@ -166,14 +170,14 @@ class ConfigRepository(
                     contentHash = report.contentHash,
                     byteSize = byteSize,
                     isActive = true,
-                    summary = "${report.validNodes.size} valid, ${report.duplicateCount} dup, ${report.invalidEntries.size} invalid",
+                    summary = "${availableNodes.size} available, ${report.duplicateCount} dup, ${report.invalidEntries.size} invalid",
                     createdAt = now
                 )
             )
 
             // Replace only this source's servers while preserving health metrics for matching fingerprints
             val existingThisSource = db.serverDao().getBySource(sourceId).associateBy { it.fingerprint }
-            val incomingFingerprints = report.validNodes.map { it.fingerprint }.toSet()
+            val incomingFingerprints = availableNodes.map { it.fingerprint }.toSet()
 
             for ((fp, oldServer) in existingThisSource) {
                 if (fp !in incomingFingerprints) {
@@ -181,7 +185,7 @@ class ConfigRepository(
                 }
             }
 
-            for (node in report.validNodes) {
+            for (node in availableNodes) {
                 val existing = existingThisSource[node.fingerprint]
                 if (existing != null) {
                     db.serverDao().update(
@@ -276,6 +280,20 @@ class ConfigRepository(
 
     suspend fun decryptNodeConfig(server: ServerEntity): String {
         return runCatching { secureStorage.decrypt(server.encryptedRawConfig) }.getOrDefault("")
+    }
+
+    suspend fun deleteServer(serverId: Long) {
+        val server = db.serverDao().getById(serverId) ?: return
+        db.serverDao().insertExcluded(
+            ExcludedServerEntity(
+                fingerprint = server.fingerprint,
+                displayName = server.name.take(160),
+                host = server.host.take(255)
+            )
+        )
+        db.withTransaction {
+            db.serverDao().deleteById(serverId)
+        }
     }
 
     suspend fun updateServerHealth(server: ServerEntity) {

@@ -120,6 +120,7 @@ fun YaldaVpnApp(viewModel: MainViewModel) {
     val connectionState by viewModel.connectionState.collectAsStateWithLifecycle()
     val coreStatus by viewModel.coreStatus.collectAsStateWithLifecycle()
     val networkState by viewModel.networkState.collectAsStateWithLifecycle()
+    val publicIp by viewModel.publicIpState.collectAsStateWithLifecycle()
     val isProbing by viewModel.isProbing.collectAsStateWithLifecycle()
     val probeProgress by viewModel.probeProgress.collectAsStateWithLifecycle()
     val isRefreshing by viewModel.isRefreshingSources.collectAsStateWithLifecycle()
@@ -229,6 +230,8 @@ fun YaldaVpnApp(viewModel: MainViewModel) {
                 selectedServer = selectedServer,
                 settings = settings,
                 sourceCount = sources.size,
+                publicIp = publicIp,
+                onRefreshPublicIp = viewModel::refreshPublicIpNow,
                 onToggleConnect = ::handleConnectToggle,
                 onOpenServers = { currentDest = AppDestination.SERVERS },
                 onOpenSources = { currentDest = AppDestination.SOURCES },
@@ -259,7 +262,8 @@ fun YaldaVpnApp(viewModel: MainViewModel) {
                 onLoadHealthHistory = viewModel::loadHealthHistory,
                 onRunSpeedTest = viewModel::runBoundedSpeedTest,
                 onSmartPick = viewModel::runSmartSelection,
-                onOpenSources = { currentDest = AppDestination.SOURCES }
+                onOpenSources = { currentDest = AppDestination.SOURCES },
+                onDeleteServer = viewModel::deleteServer
             )
             AppDestination.SOURCES -> SourcesScreen(
                 strings = strings,

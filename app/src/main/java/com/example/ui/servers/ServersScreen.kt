@@ -15,9 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -66,6 +64,13 @@ import com.example.ui.theme.YaldaEmerald
 import com.example.ui.theme.YaldaMoonCyan
 import kotlin.math.roundToInt
 
+private fun resolvedCountry(server: ServerEntity): Pair<String, String> {
+    if (server.countryCode.isNotBlank() && !server.countryCode.equals("UN", true) &&
+        server.countryName.isNotBlank() && !server.countryName.equals("Unknown", true)
+    ) return server.countryCode to server.countryName
+    return ConfigNormalizer.inferCountry(server.name)
+}
+
 @Composable
 fun ServersScreen(
     strings: AppStrings,
@@ -87,6 +92,7 @@ fun ServersScreen(
     onRunSpeedTest: (ServerEntity, Boolean) -> Unit,
     onSmartPick: () -> Unit,
     onOpenSources: () -> Unit,
+    onDeleteServer: (ServerEntity) -> Unit,
     modifier: Modifier = Modifier
 ) {
     var search by remember { mutableStateOf("") }
@@ -95,24 +101,32 @@ fun ServersScreen(
     var sortByPing by remember { mutableStateOf(false) }
     var detailTargetId by remember { mutableStateOf<Long?>(null) }
     var speedTestConsentTarget by remember { mutableStateOf<ServerEntity?>(null) }
+    var deleteTarget by remember { mutableStateOf<ServerEntity?>(null) }
+    var onlyUnreachable by remember { mutableStateOf(false) }
+    var onlyTcpReachable by remember { mutableStateOf(false) }
 
     val countries by remember(servers) {
-        derivedStateOf { servers.map { it.countryCode }.distinct().sorted() }
+        derivedStateOf { servers.map { resolvedCountry(it).first }.distinct().sorted() }
     }
     val protocols by remember(servers) {
         derivedStateOf { servers.map { it.protocol }.distinct().sorted() }
     }
-    val filtered by remember(servers, search, countryFilter, protocolFilter, sortByPing) {
+    val filtered by remember(servers, search, countryFilter, protocolFilter, sortByPing, onlyUnreachable, onlyTcpReachable) {
         derivedStateOf {
             servers.filter { s ->
                 val matchesSearch = search.isBlank() ||
                     s.name.contains(search, ignoreCase = true) ||
                     s.host.contains(search, ignoreCase = true) ||
-                    s.countryName.contains(search, ignoreCase = true) ||
+                    resolvedCountry(s).second.contains(search, ignoreCase = true) ||
                     s.protocol.contains(search, ignoreCase = true)
-                val matchesCountry = countryFilter == null || s.countryCode == countryFilter
+                val matchesCountry = countryFilter == null || resolvedCountry(s).first == countryFilter
                 val matchesProto = protocolFilter == null || s.protocol == protocolFilter
-                matchesSearch && matchesCountry && matchesProto
+                val matchesHealth = when {
+                    onlyUnreachable -> s.healthStatus.equals("UNREACHABLE", ignoreCase = true)
+                    onlyTcpReachable -> s.healthStatus.equals("HEALTHY", true) || s.healthStatus.equals("DEGRADED", true)
+                    else -> true
+                }
+                matchesSearch && matchesCountry && matchesProto && matchesHealth
             }.let { list ->
                 if (sortByPing) {
                     list.sortedBy { it.latencyMs ?: Int.MAX_VALUE }
@@ -127,11 +141,9 @@ fun ServersScreen(
     }
 
     BoxWithConstraints(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-        val columns = if (maxWidth >= 700.dp) 2 else 1
-
         Column(
             modifier = Modifier
-                .fillMaxWidth()
+                .fillMaxSize()
                 .widthIn(max = 1040.dp)
                 .padding(horizontal = 16.dp)
         ) {
@@ -140,6 +152,18 @@ fun ServersScreen(
                 text = "${strings.serversTitle} (${servers.size})",
                 style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
                 color = MaterialTheme.colorScheme.onBackground
+            )
+            val tcpResponsive = servers.count { it.healthStatus.equals("HEALTHY", true) || it.healthStatus.equals("DEGRADED", true) }
+            val tcpFailed = servers.count { it.healthStatus.equals("UNREACHABLE", true) }
+            val untested = servers.count { it.healthStatus.equals("UNKNOWN", true) }
+            Text(
+                text = if (strings.isRtl) {
+                    "پاسخ TCP: $tcpResponsive  •  پاسخ نداد: $tcpFailed  •  تست‌نشده: $untested"
+                } else {
+                    "TCP reachable: $tcpResponsive  •  failed: $tcpFailed  •  untested: $untested"
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
             Spacer(Modifier.height(12.dp))
@@ -225,6 +249,28 @@ fun ServersScreen(
                 }
                 item {
                     FilterChip(
+                        selected = onlyUnreachable,
+                        onClick = {
+                            onlyUnreachable = !onlyUnreachable
+                            if (onlyUnreachable) onlyTcpReachable = false
+                        },
+                        label = { Text(if (strings.isRtl) "غیرقابل‌دسترسی" else "Unreachable only") },
+                        modifier = Modifier.testTag("only_unreachable_filter")
+                    )
+                }
+                item {
+                    FilterChip(
+                        selected = onlyTcpReachable,
+                        onClick = {
+                            onlyTcpReachable = !onlyTcpReachable
+                            if (onlyTcpReachable) onlyUnreachable = false
+                        },
+                        label = { Text(if (strings.isRtl) "پاسخ‌گو در TCP" else "TCP reachable") },
+                        modifier = Modifier.testTag("only_tcp_reachable_filter")
+                    )
+                }
+                item {
+                    FilterChip(
                         selected = sortByPing,
                         onClick = { sortByPing = true },
                         label = { Text(strings.sortPing) },
@@ -276,23 +322,43 @@ fun ServersScreen(
                     onAction = onOpenSources
                 )
             } else {
-                LazyVerticalGrid(
-                    columns = GridCells.Fixed(columns),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                val countryGroups = remember(filtered) {
+                    filtered.groupBy { resolvedCountry(it) }
+                        .toList()
+                        .sortedWith(
+                            compareBy<Pair<Pair<String, String>, List<ServerEntity>>>(
+                                { it.first.first.equals("UN", true) || it.first.second.equals("Unknown", true) },
+                                { it.first.second.lowercase() }
+                            )
+                        )
+                }
+                LazyColumn(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                     contentPadding = PaddingValues(bottom = 28.dp)
                 ) {
-                    items(filtered, key = { it.id }) { server ->
-                        ServerRowCard(
-                            strings = strings,
-                            server = server,
-                            isSelected = server.id == selectedServerId,
-                            onSelect = { onSelectServer(server) },
-                            onInspect = {
-                                detailTargetId = server.id
-                                onLoadHealthHistory(server.id)
-                            }
-                        )
+                    countryGroups.forEach { (country, nodes) ->
+                        item(key = "country_${country.first}_${country.second}") {
+                            CountrySectionHeader(
+                                countryCode = country.first,
+                                countryName = if (country.second.equals("Unknown", true)) {
+                                    if (strings.isRtl) "کشور نامشخص" else "Unknown country"
+                                } else country.second,
+                                serverCount = nodes.size
+                            )
+                        }
+                        items(nodes, key = { it.id }) { server ->
+                            ServerRowCard(
+                                strings = strings,
+                                server = server,
+                                isSelected = server.id == selectedServerId,
+                                onSelect = { onSelectServer(server) },
+                                onInspect = {
+                                    detailTargetId = server.id
+                                    onLoadHealthHistory(server.id)
+                                }
+                            )
+                        }
                     }
                 }
             }
@@ -313,7 +379,8 @@ fun ServersScreen(
                 onDismiss = { detailTargetId = null },
                 onSelect = { onSelectServer(target) },
                 onProbeSingle = { onProbeSingle(target) },
-                onOpenSpeedTest = { speedTestConsentTarget = target }
+                onOpenSpeedTest = { speedTestConsentTarget = target },
+                onDelete = { deleteTarget = target }
             )
         }
     }
@@ -325,9 +392,9 @@ fun ServersScreen(
             text = {
                 Text(
                     if (strings.isRtl) {
-                        "تست کنترل‌شده دانلود/آپلود حداکثر تا ${settings.speedTestLimitMb} مگابایت از اینترنت شما مصرف می‌کند. نتیجه واقعی در امتیازدهی سرور ذخیره می‌شود. آیا ادامه می‌دهید؟"
+                        "برای اینکه سرعت مربوط به همین کانفیگ باشد، باید ابتدا به همین سرور متصل باشید. تست از مسیر VPN حداکثر تا ${settings.speedTestLimitMb} مگابایت مصرف می‌کند. ادامه می‌دهید؟"
                     } else {
-                        "This bounded download/upload throughput test uses at most ${settings.speedTestLimitMb} MB of data and updates the server's smart score. Continue?"
+                        "To measure this exact node, connect to it first. The download/upload test is routed through the VPN and uses at most ${settings.speedTestLimitMb} MB. Continue?"
                     }
                 )
             },
@@ -343,6 +410,34 @@ fun ServersScreen(
             },
             dismissButton = {
                 TextButton(onClick = { speedTestConsentTarget = null }) { Text(strings.cancel) }
+            }
+        )
+    }
+
+    deleteTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { deleteTarget = null },
+            title = { Text(if (strings.isRtl) "حذف کانفیگ؟" else "Remove this config?") },
+            text = {
+                Text(
+                    if (strings.isRtl) {
+                        "«${target.name}» از فهرست این دستگاه حذف می‌شود. اگر هنوز در منبع اشتراک باشد، ممکن است با به‌روزرسانی بعدی دوباره اضافه شود."
+                    } else {
+                        "${target.name} will be removed from this device. If it remains in its subscription source, it may return on the next refresh."
+                    }
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onDeleteServer(target)
+                        deleteTarget = null
+                        detailTargetId = null
+                    }
+                ) { Text(if (strings.isRtl) "حذف" else "Remove", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteTarget = null }) { Text(strings.cancel) }
             }
         )
     }
@@ -392,7 +487,8 @@ private fun ServerRowCard(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.weight(1f)
                 ) {
-                    Text(ConfigNormalizer.flagEmoji(server.countryCode), style = MaterialTheme.typography.titleLarge)
+                    val country = resolvedCountry(server)
+                    Text(ConfigNormalizer.flagEmoji(country.first), style = MaterialTheme.typography.titleLarge)
                     Column(modifier = Modifier.weight(1f)) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text(
@@ -412,7 +508,7 @@ private fun ServerRowCard(
                             }
                         }
                         Text(
-                            text = "${server.protocol} • ${server.network.uppercase()} • ${server.countryName}",
+                            text = "${server.protocol} • ${server.network.uppercase()} • ${country.second}",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1
@@ -470,6 +566,42 @@ private fun ServerRowCard(
                     overflow = TextOverflow.Ellipsis
                 )
             }
+        }
+    }
+}
+
+
+@Composable
+private fun CountrySectionHeader(
+    countryCode: String,
+    countryName: String,
+    serverCount: Int
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.56f)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(9.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(ConfigNormalizer.flagEmoji(countryCode), style = MaterialTheme.typography.titleLarge)
+                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                    Text(countryName, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
+                    Text(countryCode, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            Text(
+                serverCount.toString(),
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                color = MaterialTheme.colorScheme.primary
+            )
         }
     }
 }
