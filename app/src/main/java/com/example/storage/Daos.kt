@@ -92,6 +92,15 @@ interface ServerDao {
 
     @Query("DELETE FROM servers WHERE id = :id")
     suspend fun deleteById(id: Long)
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertExcluded(entry: ExcludedServerEntity)
+
+    @Query("SELECT fingerprint FROM excluded_servers")
+    suspend fun getExcludedFingerprints(): List<String>
+
+    @Query("SELECT * FROM excluded_servers WHERE fingerprint = :fingerprint LIMIT 1")
+    suspend fun getExcluded(fingerprint: String): ExcludedServerEntity?
 }
 
 @Dao
