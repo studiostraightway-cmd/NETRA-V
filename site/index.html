@@ -47,7 +47,7 @@ document.getElementById('reachable').textContent=fmt(data.tcp_reachable_first_pa
 document.getElementById('udp').textContent=fmt(data.udp_quic_unverified);
 const date=new Date(data.generated_at);
 document.getElementById('generated').textContent='آخرین اجرا: '+date.toLocaleString('fa-IR')+' · Clash: '+fmt(data.selected_yaml)+' · URI: '+fmt(data.selected_uri);
-document.getElementById('scanNote').textContent='دریافت اولیه: '+fmt(data.candidate_count_before_sampling)+' · پس از توازن منابع و حذف تکراری: '+fmt(data.candidate_count)+' · نمونه TCP: '+fmt(data.tcp_candidates_sampled)+' · تأیید مجدد TCP: '+fmt(data.tcp_confirmed)+'. این تأیید، اتصال واقعی VPN نیست.';
+document.getElementById('scoreText').textContent='دریافت اولیه: '+fmt(data.candidate_count_before_sampling)+' · پس از توازن منابع و حذف تکراری: '+fmt(data.candidate_count)+' · نمونه TCP: '+fmt(data.tcp_candidates_sampled)+' · تأیید مجدد TCP: '+fmt(data.tcp_confirmed)+'. این تأیید، اتصال واقعی VPN نیست.';
 const list=document.getElementById('sourceList');(data.sources_used||[]).forEach(item=>{const a=document.createElement('a');a.href=item.url;a.target='_blank';a.rel='noopener noreferrer';a.textContent=item.name+' · منتخب '+fmt(item.selected)+' از '+fmt(item.parsed);list.appendChild(a)})
 }).catch(()=>{document.getElementById('liveStatus').textContent='در انتظار اجرای پالایش';document.getElementById('generated').textContent='پس از فعال‌سازی GitHub Pages و اجرای workflow، آمار در این قسمت نمایش داده می‌شود.'});
 </script></body></html>
