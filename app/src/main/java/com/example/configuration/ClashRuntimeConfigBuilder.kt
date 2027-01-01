@@ -75,7 +75,7 @@ object ClashRuntimeConfigBuilder {
                 .put("alterId", source.optInt("aid", 0))
                 .put("cipher", source.optString("scy").ifBlank { "auto" })
             val network = source.optString("net").ifBlank { "tcp" }
-            if (applyTransport(proxy, network, source.optString("path"), source.optString("host")) != null) return null
+            if (applyTransport(proxy, network, source.optString("path"), source.optString("host"), source.optString("mode")) != null) return null
             val tls = source.optString("tls").equals("tls", true)
             proxy.put("tls", tls)
             val sni = source.optString("sni").ifBlank { source.optString("host") }
