@@ -96,16 +96,16 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p build-artifacts/v0.5.0/debug
-          cp app/build/outputs/apk/debug/app-debug.apk build-artifacts/v0.5.0/debug/NETRA-V-v0.5.0-debug-universal.apk
-          (cd build-artifacts/v0.5.0/debug && sha256sum *.apk > SHA256SUMS)
-          printf 'versionName=0.5.0\\nversionCode=5\\ncommit=%s\\n' "$GITHUB_SHA" > build-artifacts/v0.5.0/debug/BUILD-METADATA.txt
+          mkdir -p build-artifacts/v0.5.1/debug
+          cp app/build/outputs/apk/debug/app-debug.apk build-artifacts/v0.5.1/debug/NETRA-V-v0.5.1-debug-universal.apk
+          (cd build-artifacts/v0.5.1/debug && sha256sum *.apk > SHA256SUMS)
+          printf 'versionName=0.5.1\\nversionCode=6\\ncommit=%s\\n' "$GITHUB_SHA" > build-artifacts/v0.5.1/debug/BUILD-METADATA.txt
 
       - name: Upload native-enabled debug APK
         uses: actions/upload-artifact@v4
         with:
-          name: NETRA-V-v0.5.0-debug-native-apk
-          path: build-artifacts/v0.5.0/debug/*
+          name: NETRA-V-v0.5.1-debug-native-apk
+          path: build-artifacts/v0.5.1/debug/*
           if-no-files-found: error
           retention-days: 30
 
@@ -153,18 +153,18 @@ jobs:
         run: |
           set -euo pipefail
           OUT="app/build/outputs/apk/optimized"
-          mkdir -p build-artifacts/v0.5.0/optimized
-          cp "$OUT/app-arm64-v8a-optimized.apk" build-artifacts/v0.5.0/optimized/NETRA-V-v0.5.0-arm64-v8a.apk
-          cp "$OUT/app-armeabi-v7a-optimized.apk" build-artifacts/v0.5.0/optimized/NETRA-V-v0.5.0-armeabi-v7a.apk
-          cp "$OUT/app-universal-optimized.apk" build-artifacts/v0.5.0/optimized/NETRA-V-v0.5.0-universal.apk
-          (cd build-artifacts/v0.5.0/optimized && sha256sum *.apk > SHA256SUMS)
-          printf 'versionName=0.5.0\\nversionCode=5\\ncommit=%s\\n' "$GITHUB_SHA" > build-artifacts/v0.5.0/optimized/BUILD-METADATA.txt
+          mkdir -p build-artifacts/v0.5.1/optimized
+          cp "$OUT/app-arm64-v8a-optimized.apk" build-artifacts/v0.5.1/optimized/NETRA-V-v0.5.1-arm64-v8a.apk
+          cp "$OUT/app-armeabi-v7a-optimized.apk" build-artifacts/v0.5.1/optimized/NETRA-V-v0.5.1-armeabi-v7a.apk
+          cp "$OUT/app-universal-optimized.apk" build-artifacts/v0.5.1/optimized/NETRA-V-v0.5.1-universal.apk
+          (cd build-artifacts/v0.5.1/optimized && sha256sum *.apk > SHA256SUMS)
+          printf 'versionName=0.5.1\\nversionCode=6\\ncommit=%s\\n' "$GITHUB_SHA" > build-artifacts/v0.5.1/optimized/BUILD-METADATA.txt
 
       - name: Upload optimized APK variants
         uses: actions/upload-artifact@v4
         with:
-          name: NETRA-V-v0.5.0-optimized-apks
-          path: build-artifacts/v0.5.0/optimized/*
+          name: NETRA-V-v0.5.1-optimized-apks
+          path: build-artifacts/v0.5.1/optimized/*
           if-no-files-found: error
           retention-days: 30
 
