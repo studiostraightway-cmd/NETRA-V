@@ -69,6 +69,10 @@ fun ServerDetailSheet(
     onOpenSpeedTest: () -> Unit,
     onDelete: () -> Unit
 ) {
+    val resolvedCountry = if (
+        server.countryCode.isNotBlank() && !server.countryCode.equals("UN", true) &&
+        server.countryName.isNotBlank() && !server.countryName.equals("Unknown", true)
+    ) server.countryCode to server.countryName else ConfigNormalizer.inferCountry(server.name)
     val weights = SmartSelector.Weights.fromSettings(settings).normalized()
     val rttSeries = healthHistory.reversed().mapNotNull { it.latencyMs?.toFloat() }
     val lossSeries = healthHistory.reversed().mapNotNull { it.packetLossPct }
@@ -95,14 +99,14 @@ fun ServerDetailSheet(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.weight(1f)
                 ) {
-                    Text(ConfigNormalizer.flagEmoji(server.countryCode), style = MaterialTheme.typography.headlineMedium)
+                    Text(ConfigNormalizer.flagEmoji(resolvedCountry.first), style = MaterialTheme.typography.headlineMedium)
                     Column {
                         Text(
                             text = server.name,
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
                         )
                         Text(
-                            text = "${server.protocol} • ${server.network.uppercase()} • ${server.countryName}",
+                            text = "${server.protocol} • ${server.network.uppercase()} • ${resolvedCountry.second}",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
