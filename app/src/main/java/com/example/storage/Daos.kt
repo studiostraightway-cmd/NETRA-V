@@ -99,6 +99,9 @@ interface ServerDao {
     @Query("DELETE FROM servers WHERE id = :id")
     suspend fun deleteById(id: Long)
 
+    @Query("DELETE FROM servers WHERE sourceId = :sourceId AND id NOT IN (:keepIds)")
+    suspend fun deleteExceptIds(sourceId: Long, keepIds: List<Long>)
+
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertExcluded(entry: ExcludedServerEntity)
 

@@ -14,6 +14,7 @@ enum class ProtocolType(val displayName: String) {
     TROJAN("Trojan"),
     SHADOWSOCKS("Shadowsocks"),
     HYSTERIA2("Hysteria2"),
+    TUIC("TUIC"),
     WIREGUARD("WireGuard"),
     SOCKS5("SOCKS5"),
     HTTP("HTTP"),
@@ -26,6 +27,7 @@ enum class ProtocolType(val displayName: String) {
             "trojan" -> TROJAN
             "ss", "shadowsocks" -> SHADOWSOCKS
             "hy2", "hysteria2", "hysteria" -> HYSTERIA2
+            "tuic" -> TUIC
             "wg", "wireguard" -> WIREGUARD
             "socks", "socks5" -> SOCKS5
             "http", "https" -> HTTP
@@ -64,5 +66,7 @@ data class ParseReport(
     val incompleteCount: Int,
     val duplicateCount: Int,
     val contentHash: String,
-    val anomalyWarning: String? = null
+    val anomalyWarning: String? = null,
+    val selectionSummary: String? = null,
+    val activeNodeCount: Int? = null
 )

@@ -8,6 +8,8 @@ import com.example.storage.ExcludedServerEntity
 import com.example.storage.ServerEntity
 import com.example.storage.SourceEntity
 import com.example.storage.YaldaDatabase
+import com.example.configuration.NodeSelectionResult
+import com.example.configuration.SelectedNode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOn
@@ -147,7 +149,8 @@ class ConfigRepository(
     suspend fun ingestRawConfig(
         sourceId: Long,
         rawContent: String,
-        allowAnomalyOverride: Boolean = false
+        allowAnomalyOverride: Boolean = false,
+        nodeSelector: (suspend (List<ParsedNode>) -> NodeSelectionResult)? = null
     ): ParseReport {
         val source = db.sourceDao().getById(sourceId)
             ?: throw IllegalArgumentException("Source $sourceId not found")
@@ -162,12 +165,16 @@ class ConfigRepository(
             "Configuration is empty or exceeds the " + (MAX_CONFIG_BYTES / 1024 / 1024) + " MiB safety limit."
         }
 
-        val report = ConfigParser.parse(
-            raw = rawContent,
-            existingFingerprints = existingOtherFingerprints,
-            previousValidCount = source.validCount,
-            previousBytes = previousConfig?.byteSize ?: 0
-        )
+        // Large subscriptions can contain thousands of records. Keep CPU parsing off
+        // the UI dispatcher so importing a large source does not freeze the app.
+        val report = withContext(Dispatchers.Default) {
+            ConfigParser.parse(
+                raw = rawContent,
+                existingFingerprints = existingOtherFingerprints,
+                previousValidCount = source.validCount,
+                previousBytes = previousConfig?.byteSize ?: 0
+            )
+        }
 
         val excludedFingerprints = db.serverDao().getExcludedFingerprints().toSet()
         val availableNodes = report.validNodes.filterNot { it.fingerprint in excludedFingerprints }
@@ -195,6 +202,60 @@ class ConfigRepository(
             )
             return report.copy(anomalyWarning = reason)
         }
+
+        // Only probe after the source update passes anomaly protection. This avoids spending
+        // time on suspicious feeds and keeps the previous last-known-good source untouched.
+        val existingBeforeSelection = db.serverDao().getBySource(sourceId)
+        val selection = nodeSelector?.invoke(availableNodes)
+        val lastKnownGood = if (selection?.warning != null) {
+            existingBeforeSelection.filter {
+                it.isLastSuccessful || it.healthStatus == "HEALTHY"
+            }.sortedWith(
+                compareByDescending<ServerEntity> { it.isLastSuccessful }
+                    .thenByDescending { it.compositeScore }
+                    .thenBy { it.latencyMs ?: Int.MAX_VALUE }
+            ).take(30)
+        } else emptyList()
+        val hasOnlyUnverifiedFallbacks = selection?.selected?.isNotEmpty() == true &&
+            selection.selected.all { !it.wasTested }
+        val newNodeLimit = if (lastKnownGood.isNotEmpty() && hasOnlyUnverifiedFallbacks) 5 else 30
+        val selected = when {
+            selection != null -> selection.selected.take(newNodeLimit)
+            else -> availableNodes.take(30).map { node ->
+                SelectedNode(node = node, wasTested = false, rationale = "Retained by safety cap; no network preflight requested.")
+            }
+        }
+        val retainedNodes = selected.map { it.node }
+        if (nodeSelector != null && retainedNodes.isEmpty()) {
+            val reason = selection?.warning ?: "No candidate passed the network preflight; the previous active node list was preserved."
+            db.sourceDao().update(
+                source.copy(
+                    lastUpdatedAt = now,
+                    lastStatus = "WARNING",
+                    lastError = LogRedactor.redact(reason).take(240),
+                    detectedFormat = report.detectedFormat.name,
+                    extractedCount = report.extractedNodes.size,
+                    duplicateCount = report.duplicateCount,
+                    invalidCount = report.invalidEntries.size,
+                    incompleteCount = report.incompleteCount,
+                    lastContentHash = report.contentHash
+                )
+            )
+            return report.copy(
+                validNodes = emptyList(),
+                selectionSummary = selection?.summary ?: reason,
+                activeNodeCount = existingBeforeSelection.size
+            )
+        }
+        val retainedFingerprints = retainedNodes.map { it.fingerprint }.toSet()
+        val preservedFingerprints = lastKnownGood
+            .filterNot { it.fingerprint in retainedFingerprints }
+            .take((30 - retainedNodes.size).coerceAtLeast(0))
+            .map { it.fingerprint }
+            .toSet()
+        val totalRetainedCount = retainedNodes.size + preservedFingerprints.size
+        val selectedByFingerprint = selected.associateBy { it.node.fingerprint }
+
         val byteSize = rawContent.toByteArray(Charsets.UTF_8).size
         val nextVersion = (db.configurationDao().getMaxVersion(sourceId) ?: 0) + 1
         val encryptedPayload = secureStorage.encrypt(rawContent)
@@ -210,14 +271,14 @@ class ConfigRepository(
                     contentHash = report.contentHash,
                     byteSize = byteSize,
                     isActive = true,
-                    summary = "${availableNodes.size} available, ${report.duplicateCount} dup, ${report.invalidEntries.size} invalid",
+                    summary = "${totalRetainedCount} active (${retainedNodes.size} new + ${preservedFingerprints.size} last-known-good) of ${availableNodes.size} valid; ${report.duplicateCount} dup, ${report.invalidEntries.size} invalid",
                     createdAt = now
                 )
             )
 
             // Replace only this source's servers while preserving health metrics for matching fingerprints
             val existingThisSource = db.serverDao().getBySource(sourceId).associateBy { it.fingerprint }
-            val incomingFingerprints = availableNodes.map { it.fingerprint }.toSet()
+            val incomingFingerprints = retainedNodes.map { it.fingerprint }.toSet() + preservedFingerprints
 
             for ((fp, oldServer) in existingThisSource) {
                 if (fp !in incomingFingerprints) {
@@ -225,22 +286,50 @@ class ConfigRepository(
                 }
             }
 
-            for (node in availableNodes) {
+            for (node in retainedNodes) {
+                val probe = selectedByFingerprint[node.fingerprint]
                 val existing = existingThisSource[node.fingerprint]
                 if (existing != null) {
-                    db.serverDao().update(
-                        existing.copy(
-                            name = node.name,
-                            host = node.host,
-                            port = node.port,
-                            countryCode = node.countryCode,
-                            countryName = node.countryName,
-                            network = node.network,
-                            tlsEnabled = node.tlsEnabled,
-                            encryptedRawConfig = secureStorage.encrypt(node.rawConfig)
-                        )
+                    val updated = existing.copy(
+                        name = node.name,
+                        host = node.host,
+                        port = node.port,
+                        countryCode = node.countryCode,
+                        countryName = node.countryName,
+                        network = node.network,
+                        tlsEnabled = node.tlsEnabled,
+                        encryptedRawConfig = secureStorage.encrypt(node.rawConfig),
+                        selectionRationale = probe?.rationale ?: existing.selectionRationale
                     )
+                    val withHealth = when {
+                        probe?.wasTested == true -> updated.copy(
+                            healthStatus = probe.healthStatus,
+                            latencyMs = probe.latencyMs,
+                            jitterMs = probe.jitterMs,
+                            packetLossPct = probe.packetLossPct,
+                            dnsMs = probe.dnsMs,
+                            stabilityScore = probe.stabilityScore,
+                            successRate = probe.successRate,
+                            compositeScore = probe.stabilityScore,
+                            lastTestedAt = probe.testedAt,
+                            consecutiveFailures = if (probe.healthStatus == "UNREACHABLE") existing.consecutiveFailures + 1 else 0,
+                            cooldownUntil = if (probe.healthStatus == "UNREACHABLE") System.currentTimeMillis() + 90_000L else 0L
+                        )
+                        probe != null && !probe.wasTested && !existing.isLastSuccessful -> updated.copy(
+                            healthStatus = "UNKNOWN",
+                            latencyMs = null,
+                            jitterMs = null,
+                            packetLossPct = null,
+                            dnsMs = null,
+                            stabilityScore = 0f,
+                            compositeScore = 0f,
+                            lastTestedAt = 0L
+                        )
+                        else -> updated
+                    }
+                    db.serverDao().update(withHealth)
                 } else {
+                    val health = probe
                     db.serverDao().insertIgnore(
                         ServerEntity(
                             sourceId = sourceId,
@@ -255,15 +344,24 @@ class ConfigRepository(
                             tlsEnabled = node.tlsEnabled,
                             encryptedRawConfig = secureStorage.encrypt(node.rawConfig),
                             isValid = true,
-                            healthStatus = "UNKNOWN"
+                            healthStatus = health?.healthStatus ?: "UNKNOWN",
+                            latencyMs = health?.latencyMs,
+                            jitterMs = health?.jitterMs,
+                            packetLossPct = health?.packetLossPct,
+                            dnsMs = health?.dnsMs,
+                            stabilityScore = health?.stabilityScore ?: 0f,
+                            successRate = health?.successRate ?: 0f,
+                            compositeScore = health?.stabilityScore ?: 0f,
+                            selectionRationale = health?.rationale.orEmpty(),
+                            lastTestedAt = health?.testedAt ?: 0L
                         )
                     )
                 }
             }
 
             val status = when {
-                report.validNodes.isEmpty() && report.duplicateCount == 0 -> "ERROR"
-                report.anomalyWarning != null || report.invalidEntries.isNotEmpty() -> "WARNING"
+                retainedNodes.isEmpty() -> "ERROR"
+                selection?.warning != null || report.anomalyWarning != null || report.invalidEntries.isNotEmpty() -> "WARNING"
                 else -> "OK"
             }
 
@@ -275,7 +373,7 @@ class ConfigRepository(
                 source.copy(
                     lastUpdatedAt = now,
                     lastStatus = status,
-                    lastError = errorSummary,
+                    lastError = selection?.warning?.let { LogRedactor.redact(it) }?.take(240) ?: errorSummary,
                     detectedFormat = report.detectedFormat.name,
                     extractedCount = report.extractedNodes.size,
                     validCount = report.validNodes.size,
@@ -288,7 +386,38 @@ class ConfigRepository(
             )
         }
 
-        return report
+        return report.copy(
+            validNodes = retainedNodes,
+            selectionSummary = "Retained ${retainedNodes.size} new candidates; preserved ${preservedFingerprints.size} last-known-good node(s); ${totalRetainedCount} active in total (maximum 30 per source). " +
+                (selection?.summary.orEmpty()),
+            activeNodeCount = totalRetainedCount
+        )
+    }
+
+    /**
+     * One-time safety cap for databases created by older releases that stored every node.
+     * Previously successful/healthy/low-latency entries win; each source remains <= 30.
+     */
+    suspend fun enforceActiveNodeLimit(maxPerSource: Int = 30): Int = withContext(Dispatchers.IO) {
+        val cap = maxPerSource.coerceIn(1, 30)
+        var removed = 0
+        for (source in db.sourceDao().getAll()) {
+            val rows = db.serverDao().getBySource(source.id)
+            if (rows.size <= cap) continue
+            val keep = rows.sortedWith(
+                compareByDescending<ServerEntity> { it.isLastSuccessful }
+                    .thenByDescending { it.healthStatus == "HEALTHY" }
+                    .thenByDescending { it.compositeScore }
+                    .thenBy { it.latencyMs ?: Int.MAX_VALUE }
+                    .thenByDescending { it.lastTestedAt }
+                    .thenBy { it.createdAt }
+            ).take(cap)
+            db.withTransaction {
+                db.serverDao().deleteExceptIds(source.id, keep.map { it.id })
+            }
+            removed += rows.size - keep.size
+        }
+        removed
     }
 
     suspend fun recordSourceError(sourceId: Long, errorMessage: String) {

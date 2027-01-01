@@ -29,6 +29,16 @@ import java.net.InetAddress
 class YaldaUnitTests {
 
     @Test
+    fun parserRecognizesTuicAsUdpProtocolNotAnUnknownNode() {
+        val uri = "tuic://123e4567-e89b-12d3-a456-426614174000:secret@edge.example:443" +
+            "?congestion_control=bbr&udp_relay_mode=native&sni=cdn.example#TUIC"
+        val report = ConfigParser.parse(uri)
+        assertEquals(1, report.validNodes.size)
+        assertEquals(ProtocolType.TUIC, report.validNodes.first().protocol)
+        assertTrue(report.validNodes.first().tlsEnabled)
+    }
+
+    @Test
     fun parseClashYaml_extractsValidDeduplicatesAndFlagsInvalid() {
         val yaml = """
             proxies:

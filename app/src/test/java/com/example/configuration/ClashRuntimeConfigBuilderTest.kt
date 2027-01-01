@@ -188,4 +188,21 @@ class ClashRuntimeConfigBuilderTest {
         assertTrue(yaml.contains("DOMAIN-SUFFIX,local,DIRECT"))
     }
 
+    @Test
+    fun convertsTuicUriWithUdpRelayAndTlsServerName() {
+        val uri = "tuic://123e4567-e89b-12d3-a456-426614174000:tuic-secret@edge.example:443" +
+            "?congestion_control=bbr&udp_relay_mode=native&sni=cdn.example&alpn=h3#TUIC%20Fallback"
+        val result = build(uri)
+        assertTrue("Expected a converted TUIC profile, got $result", result is ClashRuntimeConfigBuilder.Result.Success)
+        val profile = JSONObject((result as ClashRuntimeConfigBuilder.Result.Success).profileYaml)
+        val proxy = profile.getJSONArray("proxies").getJSONObject(0)
+        assertEquals("tuic", proxy.getString("type"))
+        assertEquals("123e4567-e89b-12d3-a456-426614174000", proxy.getString("uuid"))
+        assertEquals("tuic-secret", proxy.getString("password"))
+        assertEquals("bbr", proxy.getString("congestion-control"))
+        assertEquals("native", proxy.getString("udp-relay-mode"))
+        assertEquals("cdn.example", proxy.getString("servername"))
+        assertEquals("h3", proxy.getJSONArray("alpn").getString(0))
+    }
+
 }

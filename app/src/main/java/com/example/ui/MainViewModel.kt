@@ -114,8 +114,12 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
             try {
                 container.configRepository.ensureDefaultSourcesIfEmpty()
                 val migrated = container.configRepository.migrateLegacyEncryptedRecords()
+                val pruned = container.configRepository.enforceActiveNodeLimit(30)
                 if (migrated > 0) {
                     postMessage("$migrated سابقهٔ قدیمی با Android Keystore رمزنگاری مجدد شد.")
+                }
+                if (pruned > 0) {
+                    postMessage("$pruned نود اضافی از فهرست فعال حذف شد؛ اطلاعات منابع و نسخه‌های قبلی حفظ شدند.")
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -453,7 +457,8 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
                     _isRefreshingSources.value = false
                 }
                 if (res.success) {
-                    postMessage("Added '${res.sourceName}': ${res.report?.validNodes?.size ?: 0} valid, ${res.report?.duplicateCount ?: 0} dup")
+                    val scanSummary = res.report?.selectionSummary?.let { " • $it" }.orEmpty()
+                    postMessage("Added '${res.sourceName}': ${res.report?.activeNodeCount ?: res.report?.validNodes?.size ?: 0} active, ${res.report?.duplicateCount ?: 0} dup$scanSummary")
                 } else {
                     postMessage("Source saved with error: ${res.error}")
                 }
@@ -524,9 +529,10 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
             _isRefreshingSources.value = true
             val res = container.sourceManager.refreshSource(source)
             _isRefreshingSources.value = false
+            val scanSummary = res.report?.selectionSummary?.let { " • $it" }.orEmpty()
             postMessage(
-                if (res.success) "Refreshed '${res.sourceName}': ${res.report?.validNodes?.size ?: 0} valid"
-                else "Error refreshing '${res.sourceName}': ${res.error}"
+                if (res.success) "Refreshed '${res.sourceName}': ${res.report?.activeNodeCount ?: res.report?.validNodes?.size ?: 0} active$scanSummary"
+                else "Error refreshing '${res.sourceName}': ${res.error ?: res.report?.selectionSummary}"
             )
             refreshSecurityAudit()
         }
@@ -539,7 +545,8 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
             _isRefreshingSources.value = false
             _lastBatchSyncResults.value = results
             val ok = results.count { it.success }
-            postMessage("Synced $ok / ${results.size} enabled URL source(s)")
+            val retained = results.sumOf { it.report?.activeNodeCount ?: it.report?.validNodes?.size ?: 0 }
+            postMessage("Synced $ok / ${results.size} sources; $retained active nodes retained (max 30 per source)")
             refreshSecurityAudit()
         }
     }

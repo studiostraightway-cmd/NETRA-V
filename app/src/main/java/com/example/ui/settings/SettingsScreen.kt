@@ -115,6 +115,12 @@ fun SettingsScreen(
         abs(settings.weightHistory - 10f) < 0.1f
     val isProtectionProfile = settings.killSwitchEnabled &&
         settings.ipv6Policy == "BLOCK" && settings.weightStability >= 38f && settings.weightSpeed <= 6f
+    val isRestrictedProfile = settings.autoReconnect &&
+        abs(settings.weightStability - 35f) < 0.1f &&
+        abs(settings.weightLatency - 30f) < 0.1f &&
+        abs(settings.weightPacketLoss - 25f) < 0.1f &&
+        settings.weightSpeed <= 0.1f &&
+        abs(settings.weightHistory - 10f) < 0.1f
 
     val restoreLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -304,6 +310,21 @@ fun SettingsScreen(
             SettingsGroup {
                 Text(
                     if (strings.isRtl) {
+                        "حالت شبکه محدود پایداری، تأخیر و افت بسته را در اولویت می‌گذارد و اتصال مجدد را روشن می‌کند. پروتکل را جعل یا به‌طور جادویی تبدیل نمی‌کند."
+                    } else {
+                        "Restricted mode prioritizes stability, latency and loss, and enables reconnect. It does not fabricate or magically convert server protocols."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    text = if (strings.isRtl) "روش‌های موجود در موتور برنامه، در صورت وجود کانفیگ سازگار: VLESS+REALITY، TLS با WebSocket یا gRPC، Trojan TLS، Shadowsocks و مسیرهای UDP/QUIC مانند Hysteria2 و TUIC. هیچ‌کدام روی همهٔ اپراتورها تضمین‌شده نیستند."
+                    else "Supported config families when supplied by the source: VLESS+REALITY, TLS over WebSocket or gRPC, Trojan TLS, Shadowsocks, and UDP/QUIC options such as Hysteria2 and TUIC. None is guaranteed to work on every carrier.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                                Text(
+                    if (strings.isRtl) {
                         "هر پروفایل فقط تنظیمات انتخاب سرور و محافظت همین برنامه را تغییر می‌دهد؛ ویژگی‌های وابسته به سرور اختصاصی را شبیه‌سازی نمی‌کند."
                     } else {
                         "Presets change NETRA's local server-selection and protection settings only; they do not simulate provider-owned server features."
@@ -346,6 +367,24 @@ fun SettingsScreen(
                         },
                         label = { Text(if (strings.isRtl) "متعادل" else "Balanced") },
                         modifier = Modifier.weight(1f).testTag("profile_balanced")
+                    )
+                    FilterChip(
+                        selected = isRestrictedProfile,
+                        onClick = {
+                            onUpdateSettings {
+                                it.copy(
+                                    weightStability = 35f,
+                                    weightLatency = 30f,
+                                    weightPacketLoss = 25f,
+                                    weightSpeed = 0f,
+                                    weightHistory = 10f,
+                                    autoReconnect = true,
+                                    killSwitchEnabled = true
+                                )
+                            }
+                        },
+                        label = { Text(if (strings.isRtl) "شبکه محدود" else "Restricted") },
+                        modifier = Modifier.weight(1f).testTag("profile_restricted")
                     )
                     FilterChip(
                         selected = isProtectionProfile,
@@ -518,6 +557,12 @@ fun SettingsScreen(
                 )
 
                 Text(
+                    text = if (strings.isRtl) "IP خروجی ثابت را نمی‌توان فقط با تغییر کانفیگ روی گوشی تحمیل کرد. IP خروجی را سرور/ارائه‌دهنده تعیین می‌کند؛ ثابت ماندن IP فقط با خروجی ثابت و تحت کنترل همان ارائه‌دهنده ممکن است. قفل‌کردن IP دامنهٔ سرور هم IP خروجی را ثابت نمی‌کند."
+                    else "A fixed public exit IP cannot be forced by a client-side config. The exit server/provider determines it; stable egress requires a provider-controlled fixed endpoint. Pinning the proxy host IP does not pin the public exit IP.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                                Text(
                     text = if (strings.isRtl) "برنامه‌های انتخاب‌شده از تونل VPN عبور نمی‌کنند و مستقیماً از اینترنت دستگاه استفاده می‌کنند." else "Selected apps bypass the VPN and use the device's direct network.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant

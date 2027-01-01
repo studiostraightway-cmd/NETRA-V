@@ -43,7 +43,8 @@ object ClashRuntimeConfigBuilder {
                 raw.startsWith("trojan://", true) ||
                 raw.startsWith("ss://", true) ||
                 raw.startsWith("hy2://", true) ||
-                raw.startsWith("hysteria2://", true) -> {
+                raw.startsWith("hysteria2://", true) ||
+                raw.startsWith("tuic://", true) -> {
                 val proxy = parseProxyUri(raw)
                     ?: return Result.Failure("This proxy URI is incomplete or uses an unsupported transport/security option.")
                 buildJson(proxy.toString(), name, dns1, dns2, ipv6Enabled, socksPort, httpPort, routingMode)
@@ -109,7 +110,7 @@ object ClashRuntimeConfigBuilder {
                     .put("password", userInfo).put("tls", true)
                 query["sni"]?.takeIf { it.isNotBlank() }?.let { result.put("sni", it).put("servername", it) }
                 query["fp"]?.takeIf { it.isNotBlank() }?.let { result.put("client-fingerprint", it) }
-                if (query["allowInsecure"] == "1" || query["allowInsecure"] == "true") {
+                if (query["allowinsecure"] == "1" || query["allowinsecure"] == "true") {
                     result.put("skip-cert-verify", true)
                 }
                 if (applyTransport(result, query["type"] ?: query["net"] ?: "tcp",
@@ -136,6 +137,28 @@ object ClashRuntimeConfigBuilder {
                 }
                 query["upmbps"]?.toIntOrNull()?.let { result.put("up", "$it Mbps") }
                 query["downmbps"]?.toIntOrNull()?.let { result.put("down", "$it Mbps") }
+                result
+            }
+            "tuic" -> {
+                val uuid = userInfo.substringBefore(':').takeIf { it.isNotBlank() } ?: return null
+                val password = userInfo.substringAfter(':', "").takeIf { it.isNotBlank() }
+                    ?: query["password"]?.takeIf { it.isNotBlank() } ?: return null
+                val result = JSONObject()
+                    .put("type", "tuic")
+                    .put("server", host)
+                    .put("port", port)
+                    .put("uuid", uuid)
+                    .put("password", password)
+                    .put("congestion-control", query["congestion_control"] ?: query["congestion-control"] ?: "bbr")
+                    .put("udp-relay-mode", query["udp_relay_mode"] ?: query["udp-relay-mode"] ?: "native")
+                    .put("tls", true)
+                query["sni"]?.takeIf { it.isNotBlank() }?.let { result.put("servername", it) }
+                query["alpn"]?.takeIf { it.isNotBlank() }?.let {
+                    result.put("alpn", org.json.JSONArray(it.split(",").map { value -> value.trim() }.filter { value -> value.isNotBlank() }))
+                }
+                if (query["allowinsecure"] == "1" || query["allowinsecure"] == "true") {
+                    result.put("skip-cert-verify", true)
+                }
                 result
             }
             else -> return null
