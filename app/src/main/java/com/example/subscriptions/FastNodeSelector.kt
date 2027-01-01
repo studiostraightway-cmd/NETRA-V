@@ -144,7 +144,13 @@ class FastNodeSelector(
             )
         }
 
-        val udpReserveCount = if (rankedTcp.size >= cap) minOf(5, cap / 6) else minOf(5, cap - rankedTcp.size)
+        val udpReserveCount = if (compatibleUdp.isEmpty()) {
+            0
+        } else if (rankedTcp.size >= cap) {
+            minOf(5, cap / 6)
+        } else {
+            minOf(5, cap - rankedTcp.size)
+        }
         val udpReserve = diverseShortlist(compatibleUdp, udpReserveCount)
         val tcpLimit = (cap - udpReserve.size).coerceAtLeast(0)
         val selected = rankedTcp.take(tcpLimit) + udpReserve.map { udpFallback(it) }
