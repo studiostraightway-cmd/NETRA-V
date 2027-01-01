@@ -228,6 +228,7 @@ fun YaldaVpnApp(viewModel: MainViewModel) {
                 coreStatus = coreStatus,
                 networkState = networkState,
                 selectedServer = selectedServer,
+                allServers = servers,
                 settings = settings,
                 sourceCount = sources.size,
                 publicIp = publicIp,
