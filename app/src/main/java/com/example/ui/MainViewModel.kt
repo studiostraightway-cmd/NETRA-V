@@ -636,7 +636,8 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
         if (_isRunningDiagnostics.value) return
         viewModelScope.launch {
             _isRunningDiagnostics.value = true
-            val snap = container.diagnosticEngine.runFullDiagnostics()
+            val settings = container.settingsRepository.get()
+            val snap = container.diagnosticEngine.runFullDiagnostics(settings.socksPort)
             refreshSecurityAudit()
             _isRunningDiagnostics.value = false
             postMessage("Diagnostics complete: ${snap.report.overallStatus}")
