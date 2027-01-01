@@ -2,9 +2,29 @@ name: NETRA-V Android APK Build
 
 on:
   pull_request:
-    branches: [main, build/netra-concord-apk]
+    branches: [main, build/netra-concord-apk, "feature/**"]
+    paths:
+      - "app/**"
+      - "native/**"
+      - "scripts/**"
+      - "gradle/**"
+      - "gradlew"
+      - "build.gradle.kts"
+      - "settings.gradle.kts"
+      - "gradle.properties"
+      - ".github/workflows/android-apk.yml"
   push:
     branches: [main, "feature/**"]
+    paths:
+      - "app/**"
+      - "native/**"
+      - "scripts/**"
+      - "gradle/**"
+      - "gradlew"
+      - "build.gradle.kts"
+      - "settings.gradle.kts"
+      - "gradle.properties"
+      - ".github/workflows/android-apk.yml"
   workflow_dispatch:
 
 permissions:
