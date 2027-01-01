@@ -385,9 +385,9 @@ fun ServersScreen(
             text = {
                 Text(
                     if (strings.isRtl) {
-                        "تست کنترل‌شده دانلود/آپلود حداکثر تا ${settings.speedTestLimitMb} مگابایت از اینترنت شما مصرف می‌کند. نتیجه واقعی در امتیازدهی سرور ذخیره می‌شود. آیا ادامه می‌دهید؟"
+                        "برای اینکه سرعت مربوط به همین کانفیگ باشد، باید ابتدا به همین سرور متصل باشید. تست از مسیر VPN حداکثر تا ${settings.speedTestLimitMb} مگابایت مصرف می‌کند. ادامه می‌دهید؟"
                     } else {
-                        "This bounded download/upload throughput test uses at most ${settings.speedTestLimitMb} MB of data and updates the server's smart score. Continue?"
+                        "To measure this exact node, connect to it first. The download/upload test is routed through the VPN and uses at most ${settings.speedTestLimitMb} MB. Continue?"
                     }
                 )
             },
