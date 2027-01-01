@@ -375,6 +375,10 @@ object ClashRuntimeConfigBuilder {
             val normalized = it.trim().lowercase()
             normalized.startsWith("reality-opts:") || normalized == "reality:"
         }
+        if (proxyType in setOf("vless", "vmess", "trojan") &&
+            proxyNetwork !in setOf("tcp", "raw", "ws", "grpc")) {
+            return Result.Failure("Unsupported stream transport '$proxyNetwork' for $proxyType in the current Concord profile builder.")
+        }
         if (proxyType == "vless" && yamlReality && proxyNetwork !in setOf("tcp", "raw", "grpc")) {
             return Result.Failure("VLESS REALITY supports only RAW/TCP or gRPC in this runtime; WebSocket and other transports are rejected.")
         }

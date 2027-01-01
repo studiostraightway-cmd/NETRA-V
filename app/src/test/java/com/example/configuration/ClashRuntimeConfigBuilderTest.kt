@@ -258,5 +258,21 @@ class ClashRuntimeConfigBuilderTest {
         assertFalse(result is ClashRuntimeConfigBuilder.Result.Success)
         assertNotNull((result as ClashRuntimeConfigBuilder.Result.Failure).reason)
     }
+    @Test
+    fun rejectsClashYamlUnsupportedXhttpTransport() {
+        val raw = "- name: Original node\n" +
+            "  type: vless\n" +
+            "  server: edge.example\n" +
+            "  port: 443\n" +
+            "  uuid: 123e4567-e89b-12d3-a456-426614174000\n" +
+            "  tls: true\n" +
+            "  network: xhttp\n" +
+            "  xhttp-opts:\n" +
+            "    path: /edge"
+        val result = build(raw)
+        assertFalse(result is ClashRuntimeConfigBuilder.Result.Success)
+        assertNotNull((result as ClashRuntimeConfigBuilder.Result.Failure).reason)
+    }
+
 
 }
