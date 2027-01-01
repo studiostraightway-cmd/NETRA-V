@@ -43,6 +43,30 @@ jobs:
       - name: Checkout NETRA-V
         uses: actions/checkout@v4
 
+      - name: Configure persistent NETRA release signing
+        shell: bash
+        env:
+          NETRA_KEYSTORE_BASE64: ${{ secrets.NETRA_KEYSTORE_BASE64 }}
+          NETRA_STORE_PASSWORD: ${{ secrets.NETRA_STORE_PASSWORD }}
+          NETRA_KEY_PASSWORD: ${{ secrets.NETRA_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [[ -n "${NETRA_KEYSTORE_BASE64}" && -n "${NETRA_STORE_PASSWORD}" && -n "${NETRA_KEY_PASSWORD}" ]]; then
+            KEYSTORE_PATH="${RUNNER_TEMP}/netra-upload-key.jks"
+            printf '%s' "${NETRA_KEYSTORE_BASE64}" | base64 --decode > "${KEYSTORE_PATH}"
+            test -s "${KEYSTORE_PATH}"
+            echo "KEYSTORE_PATH=${KEYSTORE_PATH}" >> "${GITHUB_ENV}"
+            echo "STORE_PASSWORD=${NETRA_STORE_PASSWORD}" >> "${GITHUB_ENV}"
+            echo "KEY_PASSWORD=${NETRA_KEY_PASSWORD}" >> "${GITHUB_ENV}"
+            echo "KEY_ALIAS=netra-upload" >> "${GITHUB_ENV}"
+            echo "Persistent NETRA signing key configured."
+          elif [[ "${GITHUB_REF}" == "refs/heads/main" ]]; then
+            echo "Missing NETRA signing secrets. Refusing to publish a main-branch APK with a disposable signing key." >&2
+            exit 1
+          else
+            echo "No persistent signing secrets on this non-main build; debug signing is used for CI validation only."
+          fi
+
       - name: Set up JDK 21
         uses: actions/setup-java@v4
         with:
