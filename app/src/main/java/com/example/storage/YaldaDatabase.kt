@@ -16,9 +16,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ServerHealthEntity::class,
         ConnectionHistoryEntity::class,
         AppSettingsEntity::class,
-        DiagnosticReportEntity::class
+        DiagnosticReportEntity::class,
+        ExcludedServerEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class YaldaDatabase : RoomDatabase() {
@@ -40,6 +41,18 @@ abstract class YaldaDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS excluded_servers (" +
+                        "fingerprint TEXT NOT NULL PRIMARY KEY, " +
+                        "removedAt INTEGER NOT NULL, " +
+                        "displayName TEXT NOT NULL, " +
+                        "host TEXT NOT NULL)"
+                )
+            }
+        }
+
         @Volatile
         private var instance: YaldaDatabase? = null
 
@@ -50,7 +63,7 @@ abstract class YaldaDatabase : RoomDatabase() {
                     YaldaDatabase::class.java,
                     DB_NAME
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .setJournalMode(JournalMode.WRITE_AHEAD_LOGGING) // Crash-safe atomic transactions
                     .build()
                     .also { instance = it }
