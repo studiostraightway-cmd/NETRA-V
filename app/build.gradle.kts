@@ -34,8 +34,8 @@ android {
     minSdk = 24
     targetSdk = 36
     ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
-    versionCode = 12
-    versionName = "0.5.7"
+    versionCode = 13
+    versionName = "0.5.8"
     buildConfigField("String", "AUTH_BASE_URL", "\"$escapedAuthBaseUrl\"")
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -122,6 +122,8 @@ googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.W
 dependencies {
   implementation(platform(libs.androidx.compose.bom))
   implementation(libs.androidx.activity.compose)
+  implementation(libs.androidx.glance)
+  implementation(libs.androidx.glance.appwidget)
   implementation(libs.androidx.compose.material.icons.core)
   implementation(libs.androidx.compose.material.icons.extended)
   implementation(libs.androidx.compose.material3)

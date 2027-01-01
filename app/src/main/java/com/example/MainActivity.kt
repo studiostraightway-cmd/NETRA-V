@@ -85,6 +85,7 @@ import com.example.ui.settings.LogsViewerDialog
 import com.example.ui.settings.SettingsScreen
 import com.example.ui.sources.SourcesScreen
 import com.example.ui.theme.YaldaVpnTheme
+import com.example.widget.NetraWidget
 
 class MainActivity : ComponentActivity() {
 
@@ -95,8 +96,10 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        val widgetToggleRequested = intent?.action == NetraWidget.ACTION_TOGGLE
+        if (widgetToggleRequested) intent?.action = null
         setContent {
-            YaldaVpnApp(viewModel)
+            YaldaVpnApp(viewModel, widgetToggleRequested)
         }
     }
 }
@@ -110,7 +113,7 @@ private data class NavEntry(
 )
 
 @Composable
-fun YaldaVpnApp(viewModel: MainViewModel) {
+fun YaldaVpnApp(viewModel: MainViewModel, widgetToggleRequested: Boolean = false) {
     val context = LocalContext.current
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val servers by viewModel.servers.collectAsStateWithLifecycle()
@@ -181,6 +184,14 @@ fun YaldaVpnApp(viewModel: MainViewModel) {
             vpnPermissionLauncher.launch(prepareIntent)
         } else {
             viewModel.toggleConnect()
+        }
+    }
+
+    // Route widget requests through the existing Android VPN-consent flow.
+    LaunchedEffect(widgetToggleRequested) {
+        if (widgetToggleRequested) {
+            currentDest = AppDestination.DASHBOARD
+            handleConnectToggle()
         }
     }
 
