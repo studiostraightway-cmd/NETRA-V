@@ -633,6 +633,7 @@ private fun BestLocationCard(
         TransportType.NONE -> if (strings.isRtl) "بدون شبکه" else "No network"
     }
     val networkHint = when {
+        network.transport == TransportType.NONE -> strings.bestLocationNoNetworkHint
         !network.hasValidatedInternet -> strings.bestLocationUnvalidatedHint
         network.transport == TransportType.CELLULAR || network.isMetered -> strings.bestLocationMobileHint
         else -> strings.bestLocationWifiHint

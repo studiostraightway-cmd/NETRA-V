@@ -74,6 +74,35 @@ class BestLocationAdvisorTest {
     }
 
     @Test
+    fun smartSelectionCanRankRoutesBeforeAndroidValidatesInternet() {
+        val servers = listOf(server(31, "TCP route", 58, 24f))
+        val unvalidatedNetwork = NetworkSnapshot(
+            isConnected = false,
+            transport = TransportType.CELLULAR,
+            hasValidatedInternet = false,
+            isMetered = true
+        )
+
+        val result = BestLocationAdvisor.recommend(
+            servers,
+            AppSettingsEntity(),
+            unvalidatedNetwork,
+            nowMs = 200L
+        )
+
+        assertNotNull(result)
+        assertEquals(31L, result!!.server.id)
+    }
+
+    @Test
+    fun tcpPreflightClassifierSkipsUdpFirstProtocolFamilies() {
+        assertTrue(SmartSelector.isUdpFirst(server(41, "Hysteria", 10, 10f).copy(protocol = "HYSTERIA")))
+        assertTrue(SmartSelector.isUdpFirst(server(42, "Masque", 10, 10f).copy(protocol = "MASQUE")))
+        assertTrue(SmartSelector.isUdpFirst(server(43, "ShadowQUIC", 10, 10f).copy(protocol = "SHADOWQUIC")))
+        assertTrue(SmartSelector.isUdpFirst(server(44, "QUIC transport", 10, 10f).copy(network = "quic")))
+    }
+
+    @Test
     fun unknownUntestedNodesAreNotPresentedAsRecommendations() {
         val untested = ServerEntity(
             sourceId = 1,
