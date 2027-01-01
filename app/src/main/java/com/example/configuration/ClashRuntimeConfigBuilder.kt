@@ -43,7 +43,7 @@ object ClashRuntimeConfigBuilder {
         }
         val fingerprint = normalizeClientFingerprint(fingerprintChoice)
         return when {
-            raw.startsWith("{") -> buildJson(raw, name, dns1, dns2, ipv6Enabled, socksPort, httpPort, routingMode)
+            raw.startsWith("{") -> buildJson(raw, name, dns1, dns2, ipv6Enabled, socksPort, httpPort, routingMode, fingerprint)
             raw.startsWith("vless://", true) ||
                 raw.startsWith("vmess://", true) ||
                 raw.startsWith("trojan://", true) ||
