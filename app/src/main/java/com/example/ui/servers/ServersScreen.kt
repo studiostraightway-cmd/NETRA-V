@@ -375,6 +375,34 @@ fun ServersScreen(
             }
         )
     }
+
+    deleteTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { deleteTarget = null },
+            title = { Text(if (strings.isRtl) "حذف کانفیگ؟" else "Remove this config?") },
+            text = {
+                Text(
+                    if (strings.isRtl) {
+                        "«${target.name}» از فهرست این دستگاه حذف می‌شود. اگر هنوز در منبع اشتراک باشد، ممکن است با به‌روزرسانی بعدی دوباره اضافه شود."
+                    } else {
+                        "${target.name} will be removed from this device. If it remains in its subscription source, it may return on the next refresh."
+                    }
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onDeleteServer(target)
+                        deleteTarget = null
+                        detailTargetId = null
+                    }
+                ) { Text(if (strings.isRtl) "حذف" else "Remove", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteTarget = null }) { Text(strings.cancel) }
+            }
+        )
+    }
 }
 
 @Composable
