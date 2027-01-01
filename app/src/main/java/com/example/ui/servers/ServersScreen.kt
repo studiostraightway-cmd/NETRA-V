@@ -15,9 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -87,6 +85,7 @@ fun ServersScreen(
     onRunSpeedTest: (ServerEntity, Boolean) -> Unit,
     onSmartPick: () -> Unit,
     onOpenSources: () -> Unit,
+    onDeleteServer: (ServerEntity) -> Unit,
     modifier: Modifier = Modifier
 ) {
     var search by remember { mutableStateOf("") }
@@ -95,6 +94,8 @@ fun ServersScreen(
     var sortByPing by remember { mutableStateOf(false) }
     var detailTargetId by remember { mutableStateOf<Long?>(null) }
     var speedTestConsentTarget by remember { mutableStateOf<ServerEntity?>(null) }
+    var deleteTarget by remember { mutableStateOf<ServerEntity?>(null) }
+    var onlyUnreachable by remember { mutableStateOf(false) }
 
     val countries by remember(servers) {
         derivedStateOf { servers.map { it.countryCode }.distinct().sorted() }
@@ -112,7 +113,8 @@ fun ServersScreen(
                     s.protocol.contains(search, ignoreCase = true)
                 val matchesCountry = countryFilter == null || s.countryCode == countryFilter
                 val matchesProto = protocolFilter == null || s.protocol == protocolFilter
-                matchesSearch && matchesCountry && matchesProto
+                val matchesHealth = !onlyUnreachable || s.healthStatus.equals("UNREACHABLE", ignoreCase = true)
+                matchesSearch && matchesCountry && matchesProto && matchesHealth
             }.let { list ->
                 if (sortByPing) {
                     list.sortedBy { it.latencyMs ?: Int.MAX_VALUE }
@@ -127,11 +129,9 @@ fun ServersScreen(
     }
 
     BoxWithConstraints(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-        val columns = if (maxWidth >= 700.dp) 2 else 1
-
         Column(
             modifier = Modifier
-                .fillMaxWidth()
+                .fillMaxSize()
                 .widthIn(max = 1040.dp)
                 .padding(horizontal = 16.dp)
         ) {
@@ -225,6 +225,14 @@ fun ServersScreen(
                 }
                 item {
                     FilterChip(
+                        selected = onlyUnreachable,
+                        onClick = { onlyUnreachable = !onlyUnreachable },
+                        label = { Text(if (strings.isRtl) "غیرقابل‌دسترسی" else "Unreachable only") },
+                        modifier = Modifier.testTag("only_unreachable_filter")
+                    )
+                }
+                item {
+                    FilterChip(
                         selected = sortByPing,
                         onClick = { sortByPing = true },
                         label = { Text(strings.sortPing) },
@@ -276,23 +284,43 @@ fun ServersScreen(
                     onAction = onOpenSources
                 )
             } else {
-                LazyVerticalGrid(
-                    columns = GridCells.Fixed(columns),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                val countryGroups = remember(filtered) {
+                    filtered.groupBy { it.countryCode to it.countryName }
+                        .toList()
+                        .sortedWith(
+                            compareBy<Pair<Pair<String, String>, List<ServerEntity>>>(
+                                { it.first.first.equals("UN", true) || it.first.second.equals("Unknown", true) },
+                                { it.first.second.lowercase() }
+                            )
+                        )
+                }
+                LazyColumn(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                     contentPadding = PaddingValues(bottom = 28.dp)
                 ) {
-                    items(filtered, key = { it.id }) { server ->
-                        ServerRowCard(
-                            strings = strings,
-                            server = server,
-                            isSelected = server.id == selectedServerId,
-                            onSelect = { onSelectServer(server) },
-                            onInspect = {
-                                detailTargetId = server.id
-                                onLoadHealthHistory(server.id)
-                            }
-                        )
+                    countryGroups.forEach { (country, nodes) ->
+                        item(key = "country_${country.first}_${country.second}") {
+                            CountrySectionHeader(
+                                countryCode = country.first,
+                                countryName = if (country.second.equals("Unknown", true)) {
+                                    if (strings.isRtl) "کشور نامشخص" else "Unknown country"
+                                } else country.second,
+                                serverCount = nodes.size
+                            )
+                        }
+                        items(nodes, key = { it.id }) { server ->
+                            ServerRowCard(
+                                strings = strings,
+                                server = server,
+                                isSelected = server.id == selectedServerId,
+                                onSelect = { onSelectServer(server) },
+                                onInspect = {
+                                    detailTargetId = server.id
+                                    onLoadHealthHistory(server.id)
+                                }
+                            )
+                        }
                     }
                 }
             }
@@ -313,7 +341,8 @@ fun ServersScreen(
                 onDismiss = { detailTargetId = null },
                 onSelect = { onSelectServer(target) },
                 onProbeSingle = { onProbeSingle(target) },
-                onOpenSpeedTest = { speedTestConsentTarget = target }
+                onOpenSpeedTest = { speedTestConsentTarget = target },
+                onDelete = { deleteTarget = target }
             )
         }
     }
@@ -470,6 +499,44 @@ private fun ServerRowCard(
                     overflow = TextOverflow.Ellipsis
                 )
             }
+        }
+    }
+}
+
+
+@Composable
+private fun CountrySectionHeader(
+    countryCode: String,
+    countryName: String,
+    serverCount: Int
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.56f)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(9.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(ConfigNormalizer.flagEmoji(countryCode), style = MaterialTheme.typography.titleLarge)
+                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                    Text(countryName, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
+                    Text(countryCode, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            Text(
+                if (serverCount == 1) {
+                    if (countryCode == "UN") "1" else "1"
+                } else serverCount.toString(),
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                color = MaterialTheme.colorScheme.primary
+            )
         }
     }
 }
