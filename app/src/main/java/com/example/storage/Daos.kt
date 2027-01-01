@@ -29,6 +29,9 @@ interface SourceDao {
 
     @Query("UPDATE sources SET enabled = :enabled WHERE id = :id")
     suspend fun setEnabled(id: Long, enabled: Boolean)
+
+    @Query("UPDATE sources SET url = :newUrl WHERE id = :id AND url = :oldUrl")
+    suspend fun updateUrl(id: Long, oldUrl: String, newUrl: String)
 }
 
 @Dao
@@ -50,6 +53,9 @@ interface ConfigurationDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(config: ConfigurationEntity): Long
+
+    @Update
+    suspend fun update(config: ConfigurationEntity)
 
     @Query("SELECT * FROM configurations WHERE sourceId = :sourceId ORDER BY version DESC LIMIT 1")
     suspend fun getLatest(sourceId: Long): ConfigurationEntity?

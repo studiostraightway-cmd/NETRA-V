@@ -35,7 +35,7 @@ class AppContainer(context: Context) {
     val settingsRepository = SettingsRepository(database.appSettingsDao())
     val historyRepository = HistoryRepository(database.connectionHistoryDao())
     val diagnosticsRepository = DiagnosticsRepository(database.diagnosticReportDao())
-    val backupManager = BackupManager(database)
+    val backupManager = BackupManager(database, secureStorage)
 
     val configRepository = ConfigRepository(database, secureStorage)
     val sourceFetcher = SourceFetcher()

@@ -11,10 +11,14 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
+class SecureStorageUnavailableException(message: String, cause: Throwable? = null) :
+    IllegalStateException(message, cause)
+
 /**
  * Hardware/AndroidKeystore-backed AES-256-GCM encryption utility for storing
  * subscription tokens, sensitive node credentials, and raw YAML configurations at rest.
- * Falls back gracefully with explicit status when running inside JVM unit tests without Keystore.
+ * New writes fail closed when Android Keystore is unavailable; legacy reversible values remain
+ * readable only so repositories can migrate them to encryption before use.
  */
 class SecureStorage(context: Context) {
 
@@ -37,7 +41,7 @@ class SecureStorage(context: Context) {
 
     fun encrypt(plaintext: String): String {
         if (plaintext.isEmpty()) return ""
-        return try {
+        try {
             val key = getOrCreateKey()
             val cipher = Cipher.getInstance(TRANSFORMATION)
             cipher.init(Cipher.ENCRYPT_MODE, key)
@@ -45,10 +49,14 @@ class SecureStorage(context: Context) {
             val cipherBytes = cipher.doFinal(plaintext.toByteArray(Charsets.UTF_8))
             val ivB64 = Base64.encodeToString(iv, Base64.NO_WRAP)
             val ctB64 = Base64.encodeToString(cipherBytes, Base64.NO_WRAP)
-            "$PREFIX_ENC$ivB64:$ctB64"
-        } catch (_: Throwable) {
-            // Never silently pretend plaintext is encrypted; mark explicitly with plain prefix.
-            "$PREFIX_PLAIN${Base64.encodeToString(plaintext.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)}"
+            return "$PREFIX_ENC$ivB64:$ctB64"
+        } catch (t: Exception) {
+            // Fail closed: Base64 is reversible encoding, not encryption.
+            // Never persist sensitive configuration unless Android Keystore AES-GCM succeeds.
+            throw SecureStorageUnavailableException(
+                "Android Keystore encryption failed; sensitive data was not stored.",
+                t
+            )
         }
     }
 

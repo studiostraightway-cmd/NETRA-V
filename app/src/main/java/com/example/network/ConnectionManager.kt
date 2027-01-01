@@ -279,7 +279,8 @@ class ConnectionManager(
             dnsSecondary = settings.dnsSecondary,
             ipv6Enabled = settings.ipv6Policy.equals("TUNNEL", ignoreCase = true),
             socksPort = settings.socksPort,
-            httpPort = settings.httpPort
+            httpPort = settings.httpPort,
+            routingMode = settings.routingMode
         )) {
             is ClashRuntimeConfigBuilder.Result.Success -> built.profileYaml
             is ClashRuntimeConfigBuilder.Result.Failure -> {

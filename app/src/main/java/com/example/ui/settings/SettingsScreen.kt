@@ -113,7 +113,7 @@ fun SettingsScreen(
         abs(settings.weightPacketLoss - 20f) < 0.1f &&
         abs(settings.weightSpeed - 15f) < 0.1f &&
         abs(settings.weightHistory - 10f) < 0.1f
-    val isProtectionProfile = settings.killSwitchEnabled && settings.dnsProtectionEnabled &&
+    val isProtectionProfile = settings.killSwitchEnabled &&
         settings.ipv6Policy == "BLOCK" && settings.weightStability >= 38f && settings.weightSpeed <= 6f
 
     val restoreLauncher = rememberLauncherForActivityResult(
@@ -407,11 +407,23 @@ fun SettingsScreen(
                 ToggleRow(strings.killSwitch, settings.killSwitchEnabled, "kill_switch_toggle") { v ->
                     onUpdateSettings { it.copy(killSwitchEnabled = v) }
                 }
-                ToggleRow(strings.dnsProtection, settings.dnsProtectionEnabled) { v ->
-                    onUpdateSettings { it.copy(dnsProtectionEnabled = v) }
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(strings.dnsProtection, style = MaterialTheme.typography.labelMedium)
+                    Text(
+                        text = if (strings.isRtl) "DNS در این نسخه همیشه از مسیر تونل عبور می‌کند و قابل خاموش‌کردن نیست؛ برای جلوگیری از نشت DNS، سرور DNS انتخاب‌شده داخل رابط VPN ثبت می‌شود."
+                        else "DNS is always routed through the VPN tunnel in this build and cannot be disabled. The selected DNS endpoint is installed on the VPN interface to avoid direct DNS fallback.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
-                ToggleRow(strings.secureStorage, settings.secureStorageEnabled) { v ->
-                    onUpdateSettings { it.copy(secureStorageEnabled = v) }
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(strings.secureStorage, style = MaterialTheme.typography.labelMedium)
+                    Text(
+                        text = if (strings.isRtl) "ذخیره‌های جدید با AES-256-GCM و Android Keystore رمز می‌شوند. اگر Keystore در دسترس نباشد، ذخیره یا استفاده از اطلاعات حساس متوقف می‌شود. داده‌های قدیمیِ ذخیره‌شده با روش ضعیف، هنگام استفاده به رمزنگاری امن ارتقا می‌یابند."
+                        else "New data uses AES-256-GCM with Android Keystore. Sensitive writes and use are refused when Keystore is unavailable. Legacy reversible entries are upgraded to encryption before use.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
                 Text(
                     text = if (strings.isRtl) "برای جلوگیری از بازگشت اینترنت به اتصال مستقیم هنگام توقف یا بسته‌شدن سرویس، قفل دائمی را از تنظیمات Android فعال کنید." else "For OS-enforced lockdown when the app or VPN service stops, enable Android's Always-on VPN and Block connections without VPN options.",
@@ -483,10 +495,27 @@ fun SettingsScreen(
                         FilterChip(
                             selected = settings.routingMode == mode,
                             onClick = { onUpdateSettings { it.copy(routingMode = mode) } },
-                            label = { Text(mode) }
+                            label = {
+                                Text(
+                                    when (mode) {
+                                        "GLOBAL" -> if (strings.isRtl) "سراسری" else "Global"
+                                        "BYPASS_LAN" -> if (strings.isRtl) "عبور LAN" else "Bypass LAN"
+                                        else -> if (strings.isRtl) "قانون‌محور" else "Rule-based"
+                                    }
+                                )
+                            }
                         )
                     }
                 }
+                Text(
+                    text = when (settings.routingMode) {
+                        "GLOBAL" -> if (strings.isRtl) "تمام ترافیک اینترنت از سرور انتخاب‌شده عبور می‌کند." else "All internet traffic uses the selected proxy."
+                        "BYPASS_LAN" -> if (strings.isRtl) "شبکه‌های خصوصی و محلی مستقیم می‌مانند؛ سایر مقصدها از VPN عبور می‌کنند." else "Private and local network destinations stay direct; other destinations use the VPN."
+                        else -> if (strings.isRtl) "حالت پیش‌فرض قانون‌محور؛ قانون نهایی همهٔ مقصدهای اینترنتی را به سرور انتخاب‌شده می‌فرستد." else "Rule mode; the final catch-all rule routes internet destinations through the selected proxy."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
 
                 Text(
                     text = if (strings.isRtl) "برنامه‌های انتخاب‌شده از تونل VPN عبور نمی‌کنند و مستقیماً از اینترنت دستگاه استفاده می‌کنند." else "Selected apps bypass the VPN and use the device's direct network.",
@@ -494,7 +523,10 @@ fun SettingsScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 OutlinedButton(
-                    onClick = { showSplitTunnelPicker = true },
+                    onClick = {
+                        pickedBypassPackages = KillSwitchPolicy.parseBypassPackages(settings.splitTunnelBypassPackages).toSet()
+                        showSplitTunnelPicker = true
+                    },
                     modifier = Modifier.fillMaxWidth().testTag("open_split_tunnel_picker")
                 ) {
                     Text(

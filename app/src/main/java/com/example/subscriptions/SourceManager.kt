@@ -31,8 +31,16 @@ class SourceManager(
         if (!source.enabled) {
             return SourceSyncResult(source.id, source.name, false, error = "Source is disabled")
         }
-        if (source.sourceType != "URL" || source.url.isBlank()) {
+        if (source.sourceType != "URL") {
             return SourceSyncResult(source.id, source.name, false, error = "Local source cannot be fetched over network")
+        }
+        if (source.url.isBlank()) {
+            return SourceSyncResult(
+                source.id,
+                source.name,
+                false,
+                error = source.lastError ?: "Source URL is unavailable; secure storage could not unlock it."
+            )
         }
 
         return when (val result = fetcher.fetch(source.url)) {

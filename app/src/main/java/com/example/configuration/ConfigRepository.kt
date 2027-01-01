@@ -8,7 +8,11 @@ import com.example.storage.ExcludedServerEntity
 import com.example.storage.ServerEntity
 import com.example.storage.SourceEntity
 import com.example.storage.YaldaDatabase
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
 
 /**
  * Coordinates atomic storage of sources, versioned encrypted configurations,
@@ -22,15 +26,50 @@ class ConfigRepository(
         const val MAX_CONFIG_BYTES = 5 * 1024 * 1024
     }
     val sources: Flow<List<SourceEntity>> = db.sourceDao().observeAll()
+        .map { rows -> decryptSourcesForView(rows) }
+        .flowOn(Dispatchers.IO)
     val servers: Flow<List<ServerEntity>> = db.serverDao().observeAll()
+
+    /**
+     * Source URLs can contain private subscription tokens. Decrypt them only for in-memory
+     * use and lazily upgrade legacy plaintext/Base64 rows before exposing them to the fetcher.
+     */
+    private suspend fun decryptSourcesForView(rows: List<SourceEntity>): List<SourceEntity> {
+        val result = ArrayList<SourceEntity>(rows.size)
+        for (row in rows) result += decryptSourceForView(row)
+        return result
+    }
+
+    private suspend fun decryptSourceForView(source: SourceEntity): SourceEntity {
+        val stored = source.url.trim()
+        if (stored.isEmpty()) return source
+        val plaintext = runCatching { secureStorage.decrypt(stored) }.getOrNull()
+            ?: return source.copy(
+                url = "",
+                lastStatus = "ERROR",
+                lastError = "Android Keystore could not decrypt this source URL."
+            )
+        if (!secureStorage.isEncryptedValue(stored)) {
+            val encrypted = runCatching { secureStorage.encrypt(plaintext) }.getOrNull()
+                ?: return source.copy(
+                    url = "",
+                    lastStatus = "ERROR",
+                    lastError = "Android Keystore unavailable; source URL was not exposed to network fetching."
+                )
+            db.sourceDao().updateUrl(source.id, stored, encrypted)
+        }
+        return source.copy(url = plaintext)
+    }
 
     fun observeRevisions(sourceId: Long): Flow<List<ConfigurationEntity>> =
         db.configurationDao().observeBySource(sourceId)
 
-    suspend fun getAllSources(): List<SourceEntity> = db.sourceDao().getAll()
+    suspend fun getAllSources(): List<SourceEntity> =
+        decryptSourcesForView(db.sourceDao().getAll())
     suspend fun getAllServers(): List<ServerEntity> = db.serverDao().getAll()
     suspend fun getServerById(id: Long): ServerEntity? = db.serverDao().getById(id)
-    suspend fun getSourceById(id: Long): SourceEntity? = db.sourceDao().getById(id)
+    suspend fun getSourceById(id: Long): SourceEntity? =
+        db.sourceDao().getById(id)?.let { decryptSourceForView(it) }
 
     suspend fun addSource(
         name: String,
@@ -45,7 +84,7 @@ class ConfigRepository(
                 name = name.trim().ifEmpty { "Subscription" }.take(80),
                 description = description.trim().take(240),
                 sourceType = sourceType,
-                url = url.trim(),
+                url = url.trim().let { if (it.isBlank()) "" else secureStorage.encrypt(it) },
                 enabled = true,
                 autoUpdate = autoUpdate,
                 updateIntervalHours = updateIntervalHours.coerceIn(1, 168),
@@ -55,7 +94,8 @@ class ConfigRepository(
     }
 
     suspend fun updateSourceMetadata(source: SourceEntity) {
-        db.sourceDao().update(source)
+        val url = source.url.trim().let { if (it.isBlank()) "" else secureStorage.encrypt(it) }
+        db.sourceDao().update(source.copy(url = url))
     }
 
     suspend fun setSourceEnabled(sourceId: Long, enabled: Boolean) {
@@ -71,7 +111,7 @@ class ConfigRepository(
      * Returns number of newly added sources.
      */
     suspend fun restoreDefaultSources(): Int {
-        val existingUrls = db.sourceDao().getAll().map { it.url.trim().lowercase() }.toSet()
+        val existingUrls = getAllSources().map { it.url.trim().lowercase() }.toSet()
         var added = 0
         for (preset in com.example.subscriptions.DefaultSources.presets) {
             if (preset.url.trim().lowercase() !in existingUrls) {
@@ -80,7 +120,7 @@ class ConfigRepository(
                         name = preset.name,
                         description = preset.description,
                         sourceType = "URL",
-                        url = preset.url,
+                        url = secureStorage.encrypt(preset.url),
                         enabled = true,
                         autoUpdate = true,
                         updateIntervalHours = 6,
@@ -95,7 +135,7 @@ class ConfigRepository(
     }
 
     suspend fun ensureDefaultSourcesIfEmpty(): Int {
-        return if (db.sourceDao().getAll().isEmpty()) {
+        return if (getAllSources().isEmpty()) {
             restoreDefaultSources()
         } else 0
     }
@@ -265,10 +305,37 @@ class ConfigRepository(
     /**
      * Rolls a source back to a previously saved configuration revision.
      */
+    /**
+     * One-time upgrade of legacy raw/Base64 configuration rows to Android Keystore encryption.
+     * Runs on IO; any Keystore failure aborts further migration and never writes plaintext.
+     */
+    suspend fun migrateLegacyEncryptedRecords(): Int = withContext(Dispatchers.IO) {
+        var migrated = 0
+        for (config in db.configurationDao().getAll()) {
+            if (config.encryptedContent.isBlank() || secureStorage.isEncryptedValue(config.encryptedContent)) continue
+            val raw = runCatching { secureStorage.decrypt(config.encryptedContent) }.getOrNull() ?: continue
+            val encrypted = secureStorage.encrypt(raw)
+            db.configurationDao().update(config.copy(encryptedContent = encrypted))
+            migrated++
+        }
+        for (server in db.serverDao().getAll()) {
+            if (server.encryptedRawConfig.isBlank() || secureStorage.isEncryptedValue(server.encryptedRawConfig)) continue
+            val raw = runCatching { secureStorage.decrypt(server.encryptedRawConfig) }.getOrNull() ?: continue
+            val encrypted = secureStorage.encrypt(raw)
+            db.serverDao().update(server.copy(encryptedRawConfig = encrypted))
+            migrated++
+        }
+        migrated
+    }
+
     suspend fun rollbackToRevision(sourceId: Long, configId: Long): ParseReport? {
         val revisions = db.configurationDao().getBySource(sourceId)
         val target = revisions.firstOrNull { it.id == configId } ?: return null
         val raw = runCatching { secureStorage.decrypt(target.encryptedContent) }.getOrNull() ?: return null
+        if (!secureStorage.isEncryptedValue(target.encryptedContent)) {
+            val encrypted = runCatching { secureStorage.encrypt(raw) }.getOrNull() ?: return null
+            db.configurationDao().update(target.copy(encryptedContent = encrypted))
+        }
         val report = ingestRawConfig(sourceId, raw, allowAnomalyOverride = true)
         if (report.validNodes.isEmpty() && report.duplicateCount == 0) return null
         db.withTransaction {
@@ -279,7 +346,15 @@ class ConfigRepository(
     }
 
     suspend fun decryptNodeConfig(server: ServerEntity): String {
-        return runCatching { secureStorage.decrypt(server.encryptedRawConfig) }.getOrDefault("")
+        return runCatching {
+            val raw = secureStorage.decrypt(server.encryptedRawConfig)
+            if (raw.isNotEmpty() && !secureStorage.isEncryptedValue(server.encryptedRawConfig)) {
+                // Upgrade legacy reversible Base64 data before it is handed to the VPN engine.
+                val encrypted = secureStorage.encrypt(raw)
+                db.serverDao().update(server.copy(encryptedRawConfig = encrypted))
+            }
+            raw
+        }.getOrDefault("")
     }
 
     suspend fun deleteServer(serverId: Long) {

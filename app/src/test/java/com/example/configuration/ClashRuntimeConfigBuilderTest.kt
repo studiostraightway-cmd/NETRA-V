@@ -15,13 +15,18 @@ import java.util.Base64
 @Config(sdk = [36])
 class ClashRuntimeConfigBuilderTest {
 
-    private fun build(raw: String): ClashRuntimeConfigBuilder.Result =
+    private fun build(
+        raw: String,
+        routingMode: String = "RULE_BASED",
+        ipv6Enabled: Boolean = false
+    ): ClashRuntimeConfigBuilder.Result =
         ClashRuntimeConfigBuilder.build(
             rawProxyBlock = raw,
             nodeName = "NETRA Test Node",
             dnsPrimary = "1.1.1.1",
             dnsSecondary = "8.8.8.8",
-            ipv6Enabled = false
+            ipv6Enabled = ipv6Enabled,
+            routingMode = routingMode
         )
 
     private fun proxy(result: ClashRuntimeConfigBuilder.Result): JSONObject {
@@ -144,6 +149,43 @@ class ClashRuntimeConfigBuilderTest {
         assertTrue(yaml.contains("    type: trojan"))
         assertTrue(yaml.contains("    server: edge.example"))
         assertTrue(yaml.contains("    password: secret"))
+    }
+
+    @Test
+    fun globalRoutingModeUsesGlobalGroupInJsonProfile() {
+        val raw = JSONObject()
+            .put("type", "ss")
+            .put("server", "edge.example")
+            .put("port", 443)
+            .put("cipher", "aes-128-gcm")
+            .put("password", "test-secret")
+            .toString()
+        val result = build(raw, routingMode = "GLOBAL")
+        assertTrue("Expected a JSON profile, got $result", result is ClashRuntimeConfigBuilder.Result.Success)
+        val profile = JSONObject((result as ClashRuntimeConfigBuilder.Result.Success).profileYaml)
+        assertEquals("global", profile.getString("mode"))
+        assertEquals("GLOBAL", profile.getJSONArray("proxy-groups").getJSONObject(0).getString("name"))
+        assertFalse(profile.has("rules"))
+    }
+
+    @Test
+    fun bypassLanModeAddsPrivateNetworkDirectRulesBeforeProxyFallback() {
+        val raw = "- name: Original node\n" +
+            "  type: trojan\n" +
+            "  server: edge.example\n" +
+            "  port: 443\n" +
+            "  password: test-secret\n" +
+            "  sni: edge.example"
+        val result = build(raw, routingMode = "BYPASS_LAN", ipv6Enabled = true)
+        assertTrue("Expected a converted YAML profile, got $result", result is ClashRuntimeConfigBuilder.Result.Success)
+        val yaml = (result as ClashRuntimeConfigBuilder.Result.Success).profileYaml
+        val lanRule = yaml.indexOf("IP-CIDR,192.168.0.0/16,DIRECT,no-resolve")
+        val ipv6Rule = yaml.indexOf("IP-CIDR6,fc00::/7,DIRECT,no-resolve")
+        val fallbackRule = yaml.indexOf("MATCH,NETRA-PRIMARY")
+        assertTrue(lanRule >= 0)
+        assertTrue(ipv6Rule > lanRule)
+        assertTrue(fallbackRule > ipv6Rule)
+        assertTrue(yaml.contains("DOMAIN-SUFFIX,local,DIRECT"))
     }
 
 }

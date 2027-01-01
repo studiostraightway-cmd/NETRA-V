@@ -111,7 +111,17 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
     init {
         viewModelScope.launch {
             container.coreManager.initialize()
-            container.configRepository.ensureDefaultSourcesIfEmpty()
+            try {
+                container.configRepository.ensureDefaultSourcesIfEmpty()
+                val migrated = container.configRepository.migrateLegacyEncryptedRecords()
+                if (migrated > 0) {
+                    postMessage("$migrated سابقهٔ قدیمی با Android Keystore رمزنگاری مجدد شد.")
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                postMessage("منابع پیش‌فرض ذخیره نشدند؛ Android Keystore در دسترس نیست: ${error.message ?: "خطای ذخیره امن"}")
+            }
             val currentSettings = container.settingsRepository.get()
             container.updateScheduler.start(currentSettings.backgroundMonitoring)
             container.connectionManager.startNetworkObserver { settings.value }
@@ -159,12 +169,18 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
 
     fun restoreDefaultSources() {
         viewModelScope.launch {
-            val added = container.configRepository.restoreDefaultSources()
-            postMessage(
-                if (added > 0) "$added preset source(s) added"
-                else "All ${com.example.subscriptions.DefaultSources.presets.size} preset sources are already configured"
-            )
-            refreshSecurityAudit()
+            try {
+                val added = container.configRepository.restoreDefaultSources()
+                postMessage(
+                    if (added > 0) "$added preset source(s) added"
+                    else "All ${com.example.subscriptions.DefaultSources.presets.size} preset sources are already configured"
+                )
+                refreshSecurityAudit()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                postMessage("ذخیرهٔ منابع پیش‌فرض به‌دلیل در دسترس نبودن رمزنگاری امن انجام نشد: ${error.message ?: "خطای Android Keystore"}")
+            }
         }
     }
 
@@ -414,38 +430,62 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
 
     fun addUrlSource(name: String, description: String, url: String) {
         viewModelScope.launch {
-            val validationError = container.sourceFetcher.validateUrl(url)
-            if (validationError != null) {
-                postMessage("Blocked: $validationError")
-                return@launch
+            try {
+                val validationError = container.sourceFetcher.validateUrl(url)
+                if (validationError != null) {
+                    postMessage("Blocked: $validationError")
+                    return@launch
+                }
+                val id = container.configRepository.addSource(name, description, "URL", url)
+                val src = container.configRepository.getSourceById(id)
+                if (src == null) {
+                    postMessage("منبع ذخیره نشد؛ دوباره تلاش کنید.")
+                    return@launch
+                }
+                if (src.url.isBlank()) {
+                    postMessage(src.lastError ?: "ذخیرهٔ امن لینک اشتراک ناموفق بود؛ اتصال شبکه انجام نشد.")
+                    return@launch
+                }
+                _isRefreshingSources.value = true
+                val res = try {
+                    container.sourceManager.refreshSource(src)
+                } finally {
+                    _isRefreshingSources.value = false
+                }
+                if (res.success) {
+                    postMessage("Added '${res.sourceName}': ${res.report?.validNodes?.size ?: 0} valid, ${res.report?.duplicateCount ?: 0} dup")
+                } else {
+                    postMessage("Source saved with error: ${res.error}")
+                }
+                refreshSecurityAudit()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                _isRefreshingSources.value = false
+                postMessage("ذخیرهٔ امن لینک اشتراک انجام نشد: ${error.message ?: "خطای Android Keystore"}")
             }
-            val id = container.configRepository.addSource(name, description, "URL", url)
-            val src = container.configRepository.getSourceById(id) ?: return@launch
-            _isRefreshingSources.value = true
-            val res = container.sourceManager.refreshSource(src)
-            _isRefreshingSources.value = false
-            if (res.success) {
-                postMessage("Added '${res.sourceName}': ${res.report?.validNodes?.size ?: 0} valid, ${res.report?.duplicateCount ?: 0} dup")
-            } else {
-                postMessage("Source saved with error: ${res.error}")
-            }
-            refreshSecurityAudit()
         }
     }
 
     fun updateSource(source: SourceEntity, name: String, description: String, url: String) {
         viewModelScope.launch {
-            if (source.sourceType == "URL") {
-                val err = container.sourceFetcher.validateUrl(url)
-                if (err != null) {
-                    postMessage("Blocked: $err")
-                    return@launch
+            try {
+                if (source.sourceType == "URL") {
+                    val err = container.sourceFetcher.validateUrl(url)
+                    if (err != null) {
+                        postMessage("Blocked: $err")
+                        return@launch
+                    }
                 }
+                container.configRepository.updateSourceMetadata(
+                    source.copy(name = name.trim().take(80), description = description.trim().take(240), url = url.trim())
+                )
+                postMessage("Source updated")
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                postMessage("به‌روزرسانی منبع انجام نشد: ${error.message ?: "خطای Android Keystore"}")
             }
-            container.configRepository.updateSourceMetadata(
-                source.copy(name = name.trim().take(80), description = description.trim().take(240), url = url.trim())
-            )
-            postMessage("Source updated")
         }
     }
 
