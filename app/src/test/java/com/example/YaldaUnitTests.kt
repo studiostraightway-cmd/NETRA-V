@@ -129,6 +129,18 @@ class YaldaUnitTests {
         assertEquals("Frankfurt", cityPoint.label)
         assertEquals(50.11f, cityPoint.latitude, 0.05f)
 
+        val extendedCountry = ServerMapLocationResolver.resolve(
+            server.copy(
+                id = 102,
+                name = "Tanzania node",
+                countryCode = "TZ",
+                countryName = "Tanzania"
+            )
+        )
+        assertNotNull(extendedCountry)
+        assertFalse(extendedCountry!!.isCityLevel)
+        assertEquals("Tanzania", extendedCountry.label)
+
         assertTrue(OfflineWorldMapData.rings.isNotEmpty())
         assertTrue(OfflineWorldMapData.rings.all { ring ->
             ring.size >= 6 && ring.size % 2 == 0 && ring.indices.all { i ->
