@@ -66,12 +66,14 @@ object ConfigNormalizer {
         // Prefer an explicit flag: unlike a short text token it is an unambiguous country hint.
         val flagMatch = Regex("""([\uD83C][\uDDE6-\uDDFF]){2}""").find(label)
         if (flagMatch != null) {
-            val codePoints = flagMatch.value.codePoints().toArray()
-            if (codePoints.size == 2) {
-                val code = codePoints.map { (it - 0x1F1E6 + 'A'.code).toChar() }.joinToString("")
-                if (code in Locale.getISOCountries()) {
-                    return code to Locale("", code).getDisplayCountry(Locale.ENGLISH)
-                }
+            val firstFlag = Character.codePointAt(flagMatch.value, 0)
+            val secondFlag = Character.codePointAt(flagMatch.value, Character.charCount(firstFlag))
+            val code = buildString {
+                append((firstFlag - 0x1F1E6 + 'A'.code).toChar())
+                append((secondFlag - 0x1F1E6 + 'A'.code).toChar())
+            }
+            if (code in Locale.getISOCountries()) {
+                return code to Locale("", code).getDisplayCountry(Locale.ENGLISH)
             }
         }
 
