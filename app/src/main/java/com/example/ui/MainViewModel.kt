@@ -215,11 +215,17 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
                 postMessage("Speed test cancelled: consent required")
                 return@launch
             }
+            val active = connectionState.value.activeServer
+            if (connectionState.value.phase != ConnectionPhase.CONNECTED || active?.id != server.id) {
+                postMessage("برای سنجش سرعت واقعی، ابتدا همین سرور را انتخاب و به آن متصل شوید.")
+                return@launch
+            }
             _isRunningSpeedTest.value = true
-            _speedTestStage.value = "Starting bounded test (max ${st.speedTestLimitMb} MB)…"
+            _speedTestStage.value = "Starting bounded VPN-routed test (max ${st.speedTestLimitMb} MB)…"
             val res = container.speedTester.runBoundedTest(
                 limitMb = st.speedTestLimitMb,
                 userConsented = true,
+                proxyPort = st.socksPort,
                 onStage = { stage -> _speedTestStage.value = stage }
             )
             if (res.success) {
