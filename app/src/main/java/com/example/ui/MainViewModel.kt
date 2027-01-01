@@ -10,6 +10,8 @@ import com.example.network.ConnectionPhase
 import com.example.network.ConnectionUiState
 import com.example.network.NetworkSnapshot
 import com.example.network.SmartSelector
+import com.example.network.BestLocationAdvisor
+import com.example.network.BestLocationRecommendation
 import com.example.security.SecurityCheckItem
 import com.example.storage.AppSettingsEntity
 import com.example.storage.ConfigurationEntity
@@ -657,8 +659,12 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
 
     fun updateSettings(transform: (AppSettingsEntity) -> AppSettingsEntity) {
         viewModelScope.launch {
+            val previous = container.settingsRepository.get()
             val updated = container.settingsRepository.update(transform)
             container.updateScheduler.start(updated.backgroundMonitoring)
+            if (!previous.autoConnect && updated.autoConnect) {
+                container.connectionManager.onAutoConnectEnabled(updated)
+            }
             refreshSecurityAudit()
         }
     }

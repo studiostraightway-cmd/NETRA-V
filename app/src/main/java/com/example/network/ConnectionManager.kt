@@ -86,9 +86,13 @@ class ConnectionManager(
 
                 // Windscribe-like Auto-Secure: connect on a newly available, validated
                 // internet path only after Android VPN permission has already been granted.
-                if (settings.autoConnect &&
-                    currentPhase == ConnectionPhase.DISCONNECTED &&
-                    !prev.hasValidatedInternet && curr.hasValidatedInternet
+                if (
+                    !prev.hasValidatedInternet &&
+                    AutoConnectPolicy.shouldStart(
+                        autoConnectEnabled = settings.autoConnect,
+                        phase = currentPhase,
+                        hasValidatedInternet = curr.hasValidatedInternet
+                    )
                 ) {
                     if (VpnService.prepare(context) == null) {
                         connect(requestedServer = null, settings = settings)
@@ -120,9 +124,11 @@ class ConnectionManager(
         scope.launch {
             val initialSettings = settingsProvider()
             val initialNetwork = networkMonitor.readCurrentSnapshot()
-            if (initialSettings.autoConnect &&
-                initialNetwork.hasValidatedInternet &&
-                _state.value.phase == ConnectionPhase.DISCONNECTED
+            if (AutoConnectPolicy.shouldStart(
+                    autoConnectEnabled = initialSettings.autoConnect,
+                    phase = _state.value.phase,
+                    hasValidatedInternet = initialNetwork.hasValidatedInternet
+                )
             ) {
                 if (VpnService.prepare(context) == null) {
                     connect(requestedServer = null, settings = initialSettings)
@@ -136,6 +142,32 @@ class ConnectionManager(
                     )
                 }
             }
+        }
+    }
+
+    /**
+     * Called when the user enables Auto Connect while already online.
+     * Only starts after Android's VPN permission was granted previously.
+     */
+    fun onAutoConnectEnabled(settings: AppSettingsEntity) {
+        val network = networkMonitor.readCurrentSnapshot()
+        if (!AutoConnectPolicy.shouldStart(
+                autoConnectEnabled = settings.autoConnect,
+                phase = _state.value.phase,
+                hasValidatedInternet = network.hasValidatedInternet
+            )
+        ) return
+
+        if (VpnService.prepare(context) == null) {
+            scope.launch { connect(requestedServer = null, settings = settings) }
+        } else {
+            _state.value = _state.value.copy(
+                statusMessage = if (settings.languageCode.equals("fa", true)) {
+                    "برای اتصال خودکار، ابتدا یک بار اتصال دستی را تأیید کنید."
+                } else {
+                    "Approve Android VPN permission once with a manual connection to enable Auto Connect."
+                }
+            )
         }
     }
 
