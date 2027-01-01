@@ -128,7 +128,7 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
             }
             val currentSettings = container.settingsRepository.get()
             container.updateScheduler.start(currentSettings.backgroundMonitoring)
-            container.connectionManager.startNetworkObserver { settings.value }
+            container.connectionManager.startNetworkObserver { container.settingsRepository.get() }
             refreshSecurityAudit()
             refreshLogs()
         }
