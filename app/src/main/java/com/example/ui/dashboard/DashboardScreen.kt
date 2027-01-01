@@ -210,7 +210,7 @@ fun DashboardScreen(
                     ) {
                         OfflineWorldMapBackdrop(
                             servers = allServers,
-                            selectedServer = selectedServer,
+                            selectedServer = connectionState.activeServer ?: selectedServer,
                             phase = connectionState.phase,
                             modifier = Modifier.fillMaxSize()
                         )
