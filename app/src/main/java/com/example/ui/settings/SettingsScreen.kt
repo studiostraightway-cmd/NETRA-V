@@ -3,6 +3,12 @@ package com.example.ui.settings
 import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import android.provider.Settings as AndroidSettings
+import com.example.security.KillSwitchPolicy
+import androidx.compose.material3.Checkbox
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -56,6 +62,8 @@ import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 import kotlin.math.abs
 
+private data class NetraLaunchableApp(val packageName: String, val label: String)
+
 @Composable
 fun SettingsScreen(
     strings: AppStrings,
@@ -76,6 +84,29 @@ fun SettingsScreen(
     var socksInput by remember(settings.socksPort) { mutableStateOf(settings.socksPort.toString()) }
     var httpInput by remember(settings.httpPort) { mutableStateOf(settings.httpPort.toString()) }
     var showLogsDialog by remember { mutableStateOf(false) }
+    var showSplitTunnelPicker by remember { mutableStateOf(false) }
+    var pickedBypassPackages by remember(settings.splitTunnelBypassPackages) {
+        mutableStateOf(KillSwitchPolicy.parseBypassPackages(settings.splitTunnelBypassPackages).toSet())
+    }
+    val launcherApps = remember(context) {
+        runCatching {
+            val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+            @Suppress("DEPRECATION")
+            context.packageManager.queryIntentActivities(launcherIntent, 0)
+                .mapNotNull { info ->
+                    val activity = info.activityInfo ?: return@mapNotNull null
+                    val packageName = activity.packageName?.takeIf {
+                        it.isNotBlank() && it != context.packageName
+                    } ?: return@mapNotNull null
+                    NetraLaunchableApp(
+                        packageName = packageName,
+                        label = info.loadLabel(context.packageManager).toString().ifBlank { packageName }
+                    )
+                }
+                .distinctBy { it.packageName }
+                .sortedBy { it.label.lowercase() }
+        }.getOrDefault(emptyList())
+    }
     val isSpeedProfile = settings.weightLatency >= 40f && settings.weightSpeed >= 20f
     val isBalancedProfile = abs(settings.weightStability - 30f) < 0.1f &&
         abs(settings.weightLatency - 25f) < 0.1f &&
@@ -382,6 +413,20 @@ fun SettingsScreen(
                 ToggleRow(strings.secureStorage, settings.secureStorageEnabled) { v ->
                     onUpdateSettings { it.copy(secureStorageEnabled = v) }
                 }
+                Text(
+                    text = if (strings.isRtl) "برای جلوگیری از بازگشت اینترنت به اتصال مستقیم هنگام توقف یا بسته‌شدن سرویس، قفل دائمی را از تنظیمات Android فعال کنید." else "For OS-enforced lockdown when the app or VPN service stops, enable Android's Always-on VPN and Block connections without VPN options.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedButton(
+                    onClick = {
+                        runCatching { context.startActivity(Intent(AndroidSettings.ACTION_VPN_SETTINGS)) }
+                            .onFailure { runCatching { context.startActivity(Intent(AndroidSettings.ACTION_SETTINGS)) } }
+                    },
+                    modifier = Modifier.fillMaxWidth().testTag("open_android_vpn_settings")
+                ) {
+                    Text(if (strings.isRtl) "تنظیمات قفل VPN در Android" else "Open Android VPN lockdown settings")
+                }
                 Text(strings.ipv6Policy, style = MaterialTheme.typography.labelMedium)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf("BLOCK", "TUNNEL", "ALLOW").forEach { pol ->
@@ -443,17 +488,35 @@ fun SettingsScreen(
                     }
                 }
 
+                Text(
+                    text = if (strings.isRtl) "برنامه‌های انتخاب‌شده از تونل VPN عبور نمی‌کنند و مستقیماً از اینترنت دستگاه استفاده می‌کنند." else "Selected apps bypass the VPN and use the device's direct network.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedButton(
+                    onClick = { showSplitTunnelPicker = true },
+                    modifier = Modifier.fillMaxWidth().testTag("open_split_tunnel_picker")
+                ) {
+                    Text(
+                        if (strings.isRtl) "انتخاب برنامه‌ها (" + pickedBypassPackages.size + ")"
+                        else "Choose apps (" + pickedBypassPackages.size + " selected)"
+                    )
+                }
                 OutlinedTextField(
                     value = splitInput,
                     onValueChange = { splitInput = it },
-                    label = { Text(strings.splitTunnel) },
+                    label = { Text(if (strings.isRtl) "نام بسته‌های اضافی (اختیاری)" else "Additional package names (optional)") },
                     placeholder = { Text("com.example.bank, com.example.local") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
-                OutlinedButton(onClick = { onUpdateSettings { it.copy(splitTunnelBypassPackages = splitInput.trim()) } }) {
-                    Text(strings.save)
-                }
+                OutlinedButton(
+                    onClick = {
+                        val safePackages = KillSwitchPolicy.parseBypassPackages(splitInput).toSet()
+                        pickedBypassPackages = safePackages
+                        onUpdateSettings { it.copy(splitTunnelBypassPackages = safePackages.sorted().joinToString(",")) }
+                    }
+                ) { Text(strings.save) }
 
                 Text(strings.logLevel, style = MaterialTheme.typography.labelMedium)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -526,6 +589,72 @@ fun SettingsScreen(
 
             Spacer(Modifier.height(28.dp))
         }
+    }
+
+    if (showSplitTunnelPicker) {
+        AlertDialog(
+            onDismissRequest = { showSplitTunnelPicker = false },
+            title = {
+                Text(if (strings.isRtl) "برنامه‌های خارج از تونل" else "Apps that bypass the VPN")
+            },
+            text = {
+                Column {
+                    Text(
+                        if (strings.isRtl) "تیک برنامه‌هایی را بزنید که نباید از VPN عبور کنند. تغییرات فقط پس از ذخیره برای اتصال بعدی اعمال می‌شود."
+                        else "Select apps that should not use the VPN. Changes are applied to the next connection after saving.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    if (launcherApps.isEmpty()) {
+                        Text(if (strings.isRtl) "برنامهٔ قابل‌نمایشی پیدا نشد." else "No launchable apps were found.")
+                    } else {
+                        LazyColumn(modifier = Modifier.heightIn(max = 420.dp)) {
+                            items(launcherApps, key = { it.packageName }) { app ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Checkbox(
+                                        checked = app.packageName in pickedBypassPackages,
+                                        onCheckedChange = { checked ->
+                                            pickedBypassPackages = if (checked) {
+                                                pickedBypassPackages + app.packageName
+                                            } else {
+                                                pickedBypassPackages - app.packageName
+                                            }
+                                        }
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(app.label, style = MaterialTheme.typography.bodyMedium)
+                                        Text(
+                                            app.packageName,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val packed = pickedBypassPackages.sorted().joinToString(",")
+                        splitInput = packed
+                        onUpdateSettings { it.copy(splitTunnelBypassPackages = packed) }
+                        showSplitTunnelPicker = false
+                    }
+                ) { Text(strings.save) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSplitTunnelPicker = false }) {
+                    Text(if (strings.isRtl) "انصراف" else "Cancel")
+                }
+            }
+        )
     }
 
     if (showLogsDialog) {
