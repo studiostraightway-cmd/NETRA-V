@@ -59,6 +59,7 @@ import com.example.storage.ServerEntity
 import com.example.ui.components.ConnectOrb
 import com.example.ui.components.CyberGlobe
 import com.example.ui.components.MetricCard
+import com.example.ui.components.OfflineWorldMapBackdrop
 import com.example.ui.components.StatusPill
 import com.example.ui.components.formatDuration
 import com.example.ui.components.formatRate
@@ -76,6 +77,7 @@ fun DashboardScreen(
     coreStatus: CoreStatus,
     networkState: NetworkSnapshot,
     selectedServer: ServerEntity?,
+    allServers: List<ServerEntity>,
     settings: AppSettingsEntity,
     sourceCount: Int,
     publicIp: PublicIpUiState,
@@ -111,6 +113,11 @@ fun DashboardScreen(
         ConnectionPhase.DISCONNECTING -> if (strings.isRtl) "در حال قطع…" else "Disconnecting…"
         ConnectionPhase.ERROR -> if (strings.isRtl) "تلاش مجدد" else "Retry"
         ConnectionPhase.DISCONNECTED -> if (strings.isRtl) "اتصال امن" else "Connect securely"
+    }
+    val mapServer = when (connectionState.phase) {
+        ConnectionPhase.CONNECTED, ConnectionPhase.CONNECTING, ConnectionPhase.RECOVERING, ConnectionPhase.DISCONNECTING ->
+            connectionState.activeServer ?: selectedServer
+        else -> selectedServer
     }
     val batterySaver = settings.batteryOptimizationMode.uppercase() in setOf("POWER_SAVER", "AGGRESSIVE", "BATTERY_SAVER")
 
@@ -206,9 +213,16 @@ fun DashboardScreen(
                             .graphicsLayer {},
                         contentAlignment = Alignment.Center
                     ) {
+                        OfflineWorldMapBackdrop(
+                            servers = allServers,
+                            selectedServer = mapServer,
+                            phase = connectionState.phase,
+                            modifier = Modifier.fillMaxSize()
+                        )
                         CyberGlobe(
                             phase = connectionState.phase,
                             batterySaver = batterySaver,
+                            selectedServer = connectionState.activeServer ?: selectedServer,
                             modifier = Modifier.fillMaxSize()
                         )
                         ConnectOrb(

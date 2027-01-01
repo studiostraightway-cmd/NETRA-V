@@ -115,7 +115,7 @@ object ConfigParser {
 
     private fun containsKnownScheme(text: String): Boolean {
         val lower = text.lowercase()
-        return listOf("vless://", "vmess://", "trojan://", "ss://", "hy2://", "hysteria2://", "wg://", "wireguard://")
+        return listOf("vless://", "vmess://", "trojan://", "ss://", "hy2://", "hysteria2://", "tuic://")
             .any { lower.contains(it) }
     }
 
@@ -141,7 +141,7 @@ object ConfigParser {
                 lower.startsWith("vless://") -> parseGenericUri(line, ProtocolType.VLESS)
                 lower.startsWith("trojan://") -> parseGenericUri(line, ProtocolType.TROJAN)
                 lower.startsWith("hy2://") || lower.startsWith("hysteria2://") -> parseGenericUri(line, ProtocolType.HYSTERIA2)
-                lower.startsWith("wg://") || lower.startsWith("wireguard://") -> parseGenericUri(line, ProtocolType.WIREGUARD)
+                lower.startsWith("tuic://") -> parseGenericUri(line, ProtocolType.TUIC)
                 lower.startsWith("ss://") -> parseShadowsocks(line)
                 else -> null
             }
@@ -182,7 +182,7 @@ object ConfigParser {
         val network = params["type"] ?: params["net"] ?: "tcp"
         val security = params["security"] ?: ""
         val tls = security.equals("tls", true) || security.equals("reality", true) ||
-            protocol == ProtocolType.TROJAN || protocol == ProtocolType.HYSTERIA2
+            protocol == ProtocolType.TROJAN || protocol == ProtocolType.HYSTERIA2 || protocol == ProtocolType.TUIC
         return ParsedNode(
             name = fragment.ifEmpty { "${protocol.displayName} $host:$port" },
             protocol = protocol,

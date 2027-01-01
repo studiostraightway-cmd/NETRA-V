@@ -112,7 +112,21 @@ fun ServerDetailSheet(
                         )
                     }
                 }
-                StatusPill(server.healthStatus, healthColor(server.healthStatus))
+                StatusPill(
+                    label = when {
+                        server.protocol.uppercase() in setOf("HYSTERIA2", "TUIC", "WIREGUARD") && server.isLastSuccessful ->
+                            if (strings.isRtl) "اتصال واقعی قبلی" else "Previously connected"
+                        server.selectionRationale.startsWith("UDP/QUIC reserve") ->
+                            if (strings.isRtl) "UDP/QUIC تأییدنشده" else "UDP/QUIC unverified"
+                        server.selectionRationale.startsWith("TCP handshake") ||
+                            server.selectionRationale.startsWith("TCP-only preflight") ->
+                            if (strings.isRtl) "پاسخ TCP" else "TCP reachable"
+                        else -> server.healthStatus
+                    },
+                    color = if (server.isLastSuccessful && server.protocol.uppercase() in setOf("HYSTERIA2", "TUIC", "WIREGUARD")) {
+                        healthColor("HEALTHY")
+                    } else healthColor(server.healthStatus)
+                )
             }
 
             // Metadata card
@@ -129,6 +143,18 @@ fun ServerDetailSheet(
                     MetaRow(if (strings.isRtl) "تأخیر DNS" else "DNS Time", server.dnsMs?.let { "${it} ms" } ?: "—")
                     MetaRow(if (strings.isRtl) "جیتر" else "Jitter", server.jitterMs?.let { "${it} ms" } ?: "—")
                     MetaRow(if (strings.isRtl) "اتلاف بسته" else "Packet Loss", server.packetLossPct?.let { "${it.roundToInt()}%" } ?: "—")
+                    MetaRow(
+                        if (strings.isRtl) "نوع بررسی" else "Probe evidence",
+                        server.selectionRationale.ifBlank {
+                            if (strings.isRtl) "هنوز بررسی نشده" else "Not tested yet"
+                        }
+                    )
+                    Text(
+                        text = if (strings.isRtl) "پاسخ TCP فقط دسترسی به میزبان و پورت را نشان می‌دهد؛ موفقیت ورود و عبور واقعی ترافیک فقط پس از اتصال بومی VPN تأیید می‌شود. گزینه‌های UDP/QUIC با تست TCP سنجیده نمی‌شوند."
+                        else "A TCP response proves only host:port reachability. Proxy authentication and tunneled traffic are confirmed only by a native VPN connection. UDP/QUIC nodes are not validated by TCP tests.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                     MetaRow(
                         if (strings.isRtl) "سرعت (تست اخیر)" else "Last Speed Test",
                         if (server.downloadMbps != null || server.uploadMbps != null) {

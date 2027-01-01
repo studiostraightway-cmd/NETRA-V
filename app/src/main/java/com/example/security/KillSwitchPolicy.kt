@@ -32,7 +32,7 @@ object KillSwitchPolicy {
             active = active,
             trafficBlockedDuringRecovery = blockDuringRecovery,
             ipv6Blocked = config.ipv6Policy.equals("BLOCK", ignoreCase = true),
-            dnsForcedInsideTunnel = config.dnsProtectionEnabled,
+            dnsForcedInsideTunnel = true,
             note = when {
                 blockDuringRecovery -> "Kill Switch holding fail-closed route during recovery."
                 active -> "Kill Switch armed. Direct fallback routes blocked."

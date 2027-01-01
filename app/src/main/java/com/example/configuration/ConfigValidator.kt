@@ -45,7 +45,7 @@ object ConfigValidator {
                     issues.add("Credential is not a valid UUID")
                 }
             }
-            ProtocolType.TROJAN, ProtocolType.HYSTERIA2 -> {
+            ProtocolType.TROJAN, ProtocolType.HYSTERIA2, ProtocolType.TUIC -> {
                 if (node.credential.isBlank()) {
                     issues.add("Missing authentication password")
                     incomplete = true

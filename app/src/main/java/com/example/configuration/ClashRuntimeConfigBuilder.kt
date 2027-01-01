@@ -23,7 +23,8 @@ object ClashRuntimeConfigBuilder {
         dnsSecondary: String,
         ipv6Enabled: Boolean,
         socksPort: Int = 1080,
-        httpPort: Int = 8080
+        httpPort: Int = 8080,
+        routingMode: String = "RULE_BASED"
     ): Result {
         val raw = rawProxyBlock.replace("\r\n", "\n").trim()
         if (raw.isEmpty() || raw.length > MAX_RECORD || '\u0000' in raw) {
@@ -36,18 +37,19 @@ object ClashRuntimeConfigBuilder {
         val dns2 = normalizeDns(dnsSecondary) ?: return Result.Failure("Secondary DNS must be a valid IP or HTTPS DoH URL.")
         val name = nodeName.trim().ifEmpty { "NETRA-Node" }
         return when {
-            raw.startsWith("{") -> buildJson(raw, name, dns1, dns2, ipv6Enabled, socksPort, httpPort)
+            raw.startsWith("{") -> buildJson(raw, name, dns1, dns2, ipv6Enabled, socksPort, httpPort, routingMode)
             raw.startsWith("vless://", true) ||
                 raw.startsWith("vmess://", true) ||
                 raw.startsWith("trojan://", true) ||
                 raw.startsWith("ss://", true) ||
                 raw.startsWith("hy2://", true) ||
-                raw.startsWith("hysteria2://", true) -> {
+                raw.startsWith("hysteria2://", true) ||
+                raw.startsWith("tuic://", true) -> {
                 val proxy = parseProxyUri(raw)
                     ?: return Result.Failure("This proxy URI is incomplete or uses an unsupported transport/security option.")
-                buildJson(proxy.toString(), name, dns1, dns2, ipv6Enabled, socksPort, httpPort)
+                buildJson(proxy.toString(), name, dns1, dns2, ipv6Enabled, socksPort, httpPort, routingMode)
             }
-            else -> buildYaml(raw, name, dns1, dns2, ipv6Enabled, socksPort, httpPort)
+            else -> buildYaml(raw, name, dns1, dns2, ipv6Enabled, socksPort, httpPort, routingMode)
         }
     }
 
@@ -98,7 +100,9 @@ object ClashRuntimeConfigBuilder {
                     query["sid"]?.takeIf { it.isNotBlank() }?.let { reality.put("short-id", it) }
                     result.put("reality-opts", reality)
                 }
-                if (applyTransport(result, query["type"] ?: query["net"] ?: "tcp",
+                val network = (query["type"] ?: query["net"] ?: "tcp").lowercase()
+                if (security == "reality" && network !in setOf("tcp", "raw", "grpc")) return null
+                if (applyTransport(result, network,
                         (query["servicename"] ?: query["path"]).orEmpty(), query["host"].orEmpty()) != null) return null
                 result
             }
@@ -108,7 +112,7 @@ object ClashRuntimeConfigBuilder {
                     .put("password", userInfo).put("tls", true)
                 query["sni"]?.takeIf { it.isNotBlank() }?.let { result.put("sni", it).put("servername", it) }
                 query["fp"]?.takeIf { it.isNotBlank() }?.let { result.put("client-fingerprint", it) }
-                if (query["allowInsecure"] == "1" || query["allowInsecure"] == "true") {
+                if (query["allowinsecure"] == "1" || query["allowinsecure"] == "true") {
                     result.put("skip-cert-verify", true)
                 }
                 if (applyTransport(result, query["type"] ?: query["net"] ?: "tcp",
@@ -135,6 +139,28 @@ object ClashRuntimeConfigBuilder {
                 }
                 query["upmbps"]?.toIntOrNull()?.let { result.put("up", "$it Mbps") }
                 query["downmbps"]?.toIntOrNull()?.let { result.put("down", "$it Mbps") }
+                result
+            }
+            "tuic" -> {
+                val uuid = userInfo.substringBefore(':').takeIf { it.isNotBlank() } ?: return null
+                val password = userInfo.substringAfter(':', "").takeIf { it.isNotBlank() }
+                    ?: query["password"]?.takeIf { it.isNotBlank() } ?: return null
+                val result = JSONObject()
+                    .put("type", "tuic")
+                    .put("server", host)
+                    .put("port", port)
+                    .put("uuid", uuid)
+                    .put("password", password)
+                    .put("congestion-control", query["congestion_control"] ?: query["congestion-control"] ?: "bbr")
+                    .put("udp-relay-mode", query["udp_relay_mode"] ?: query["udp-relay-mode"] ?: "native")
+                    .put("tls", true)
+                query["sni"]?.takeIf { it.isNotBlank() }?.let { result.put("servername", it) }
+                query["alpn"]?.takeIf { it.isNotBlank() }?.let {
+                    result.put("alpn", org.json.JSONArray(it.split(",").map { value -> value.trim() }.filter { value -> value.isNotBlank() }))
+                }
+                if (query["allowinsecure"] == "1" || query["allowinsecure"] == "true") {
+                    result.put("skip-cert-verify", true)
+                }
                 result
             }
             else -> return null
@@ -240,11 +266,13 @@ object ClashRuntimeConfigBuilder {
             result.put("tls", true)
         }
 
+        val realityEnabled = tls?.optJSONObject("reality")?.optBoolean("enabled", false) == true
         val transport = source.optJSONObject("transport")
         if (transport != null) {
-            val network = transport.optString("type").ifBlank { "tcp" }
-            when (network.lowercase()) {
-                "tcp" -> Unit
+            val network = transport.optString("type").ifBlank { "tcp" }.lowercase()
+            if (type == "vless" && realityEnabled && network !in setOf("tcp", "raw", "grpc")) return null
+            when (network) {
+                "tcp", "raw" -> Unit
                 "ws" -> {
                     val options = JSONObject().put("path", transport.optString("path", "/"))
                     val headers = transport.optJSONObject("headers")
@@ -261,7 +289,8 @@ object ClashRuntimeConfigBuilder {
         return result
     }
 
-    private fun buildJson(raw: String, name: String, dns1: String, dns2: String, ipv6: Boolean, socks: Int, http: Int): Result {
+    private fun buildJson(raw: String, name: String, dns1: String, dns2: String, ipv6: Boolean, socks: Int, http: Int, routingMode: String): Result {
+        val plan = routingPlan(routingMode, ipv6)
         val source = try { JSONObject(raw) } catch (_: Throwable) {
             return Result.Failure("JSON node record is malformed.")
         }
@@ -281,18 +310,23 @@ object ClashRuntimeConfigBuilder {
             .put("socks-port", socks)
             .put("port", http)
             .put("allow-lan", false)
-            .put("mode", "rule")
+            .put("mode", plan.mode)
             .put("log-level", "warning")
             .put("ipv6", ipv6)
             .put("dns", JSONObject().put("enable", true).put("ipv6", ipv6)
                 .put("enhanced-mode", "fake-ip").put("nameserver", JSONArray().put(dns1).put(dns2)))
             .put("proxies", JSONArray().put(proxy))
-            .put("proxy-groups", JSONArray().put(JSONObject().put("name", GROUP).put("type", "select").put("proxies", JSONArray().put(name))))
-            .put("rules", JSONArray().put("MATCH,$GROUP"))
+            .put("proxy-groups", JSONArray().put(JSONObject().put("name", plan.groupName).put("type", "select").put("proxies", JSONArray().put(name))))
+            .apply {
+                if (plan.rules.isNotEmpty()) {
+                    put("rules", JSONArray().apply { plan.rules.forEach { put(it) } })
+                }
+            }
         return Result.Success(profile.toString())
     }
 
-    private fun buildYaml(raw: String, name: String, dns1: String, dns2: String, ipv6: Boolean, socks: Int, http: Int): Result {
+    private fun buildYaml(raw: String, name: String, dns1: String, dns2: String, ipv6: Boolean, socks: Int, http: Int, routingMode: String): Result {
+        val plan = routingPlan(routingMode, ipv6)
         var lines = raw.lines().toMutableList()
         var first = lines.indexOfFirst { it.isNotBlank() }
         if (first < 0 || !lines[first].trimStart().startsWith("-")) {
@@ -333,6 +367,21 @@ object ClashRuntimeConfigBuilder {
         if (!keys.containsAll(setOf("name", "type", "server", "port"))) {
             return Result.Failure("Clash YAML proxy record must contain name, type, server and port at its root.")
         }
+        val proxyType = lines.firstOrNull { rootKey(it) == "type" }
+            ?.substringAfter(':')?.trim()?.trim('"', '\'')?.lowercase().orEmpty()
+        val proxyNetwork = lines.firstOrNull { rootKey(it) == "network" }
+            ?.substringAfter(':')?.trim()?.trim('"', '\'')?.lowercase().orEmpty().ifBlank { "tcp" }
+        val yamlReality = lines.any {
+            val normalized = it.trim().lowercase()
+            normalized.startsWith("reality-opts:") || normalized == "reality:"
+        }
+        if (proxyType in setOf("vless", "vmess", "trojan") &&
+            proxyNetwork !in setOf("tcp", "raw", "ws", "grpc")) {
+            return Result.Failure("Unsupported stream transport '$proxyNetwork' for $proxyType in the current Concord profile builder.")
+        }
+        if (proxyType == "vless" && yamlReality && proxyNetwork !in setOf("tcp", "raw", "grpc")) {
+            return Result.Failure("VLESS REALITY supports only RAW/TCP or gRPC in this runtime; WebSocket and other transports are rejected.")
+        }
         val secondEntry = lines.drop(first + 1).any { line ->
             line.trimStart().startsWith("-") && line.indexOfFirst { !it.isWhitespace() }.coerceAtLeast(0) == entryIndent
         }
@@ -357,7 +406,7 @@ object ClashRuntimeConfigBuilder {
             appendLine("socks-port: $socks")
             appendLine("port: $http")
             appendLine("allow-lan: false")
-            appendLine("mode: rule")
+            appendLine("mode: ${plan.mode}")
             appendLine("log-level: warning")
             appendLine("ipv6: $bool")
             appendLine("unified-delay: true")
@@ -372,14 +421,62 @@ object ClashRuntimeConfigBuilder {
             appendLine("proxies:")
             appendLine(proxyBlock)
             appendLine("proxy-groups:")
-            appendLine("  - name: ${quote(GROUP)}")
+            appendLine("  - name: ${quote(plan.groupName)}")
             appendLine("    type: select")
             appendLine("    proxies:")
             appendLine("      - ${quote(name)}")
-            appendLine("rules:")
-            appendLine("  - ${quote("MATCH,$GROUP")}")
+            if (plan.rules.isNotEmpty()) {
+                appendLine("rules:")
+                plan.rules.forEach { appendLine("  - ${quote(it)}") }
+            }
         }
         return Result.Success(profile)
+    }
+
+    private data class RoutingPlan(
+        val mode: String,
+        val groupName: String,
+        val rules: List<String>
+    )
+
+    /**
+     * Applies routing choices to the actual Concord/Clash profile, not just the settings UI.
+     * BYPASS_LAN sends private/local destinations directly and keeps other traffic on the chosen node.
+     */
+    private fun routingPlan(routingMode: String, ipv6Enabled: Boolean): RoutingPlan {
+        return when (routingMode.trim().uppercase()) {
+            "GLOBAL" -> RoutingPlan(
+                mode = "global",
+                groupName = "GLOBAL",
+                rules = emptyList()
+            )
+            "BYPASS_LAN" -> {
+                val rules = mutableListOf(
+                    "IP-CIDR,10.0.0.0/8,DIRECT,no-resolve",
+                    "IP-CIDR,172.16.0.0/12,DIRECT,no-resolve",
+                    "IP-CIDR,192.168.0.0/16,DIRECT,no-resolve",
+                    "IP-CIDR,169.254.0.0/16,DIRECT,no-resolve",
+                    "IP-CIDR,127.0.0.0/8,DIRECT,no-resolve",
+                    "DOMAIN-SUFFIX,local,DIRECT"
+                )
+                if (ipv6Enabled) {
+                    rules.addAll(
+                        listOf(
+                            "IP-CIDR6,fc00::/7,DIRECT,no-resolve",
+                            "IP-CIDR6,fe80::/10,DIRECT,no-resolve",
+                            "IP-CIDR6,::1/128,DIRECT,no-resolve"
+                        )
+                    )
+                }
+                rules += "MATCH,$GROUP"
+                RoutingPlan(mode = "rule", groupName = GROUP, rules = rules)
+            }
+            else -> RoutingPlan(
+                mode = "rule",
+                groupName = GROUP,
+                rules = listOf("MATCH,$GROUP")
+            )
+        }
     }
 
     private fun splitInlineFields(input: String): List<String> {

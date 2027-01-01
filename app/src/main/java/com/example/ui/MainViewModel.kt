@@ -111,7 +111,21 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
     init {
         viewModelScope.launch {
             container.coreManager.initialize()
-            container.configRepository.ensureDefaultSourcesIfEmpty()
+            try {
+                container.configRepository.ensureDefaultSourcesIfEmpty()
+                val migrated = container.configRepository.migrateLegacyEncryptedRecords()
+                val pruned = container.configRepository.enforceActiveNodeLimit(30)
+                if (migrated > 0) {
+                    postMessage("$migrated سابقهٔ قدیمی با Android Keystore رمزنگاری مجدد شد.")
+                }
+                if (pruned > 0) {
+                    postMessage("$pruned نود اضافی از فهرست فعال حذف شد؛ اطلاعات منابع و نسخه‌های قبلی حفظ شدند.")
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                postMessage("منابع پیش‌فرض ذخیره نشدند؛ Android Keystore در دسترس نیست: ${error.message ?: "خطای ذخیره امن"}")
+            }
             val currentSettings = container.settingsRepository.get()
             container.updateScheduler.start(currentSettings.backgroundMonitoring)
             container.connectionManager.startNetworkObserver { settings.value }
@@ -159,12 +173,18 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
 
     fun restoreDefaultSources() {
         viewModelScope.launch {
-            val added = container.configRepository.restoreDefaultSources()
-            postMessage(
-                if (added > 0) "$added preset source(s) added"
-                else "All ${com.example.subscriptions.DefaultSources.presets.size} preset sources are already configured"
-            )
-            refreshSecurityAudit()
+            try {
+                val added = container.configRepository.restoreDefaultSources()
+                postMessage(
+                    if (added > 0) "$added preset source(s) added"
+                    else "All ${com.example.subscriptions.DefaultSources.presets.size} preset sources are already configured"
+                )
+                refreshSecurityAudit()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                postMessage("ذخیرهٔ منابع پیش‌فرض به‌دلیل در دسترس نبودن رمزنگاری امن انجام نشد: ${error.message ?: "خطای Android Keystore"}")
+            }
         }
     }
 
@@ -180,6 +200,10 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
 
     fun probeSingleServer(server: ServerEntity) {
         if (_isProbingSingle.value) return
+        if (!supportsTcpPreflight(server)) {
+            postMessage("این نود UDP/QUIC/WireGuard است؛ آزمون TCP برای آن معتبر نیست. برای بررسی، اتصال واقعی VPN را امتحان کنید.")
+            return
+        }
         viewModelScope.launch {
             _isProbingSingle.value = true
             val weights = SmartSelector.Weights.fromSettings(container.settingsRepository.get())
@@ -199,7 +223,7 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
             )
             val scored = SmartSelector.scoreServer(updatedBase, weights)
             container.configRepository.updateServerHealth(
-                updatedBase.copy(compositeScore = scored.score, selectionRationale = scored.rationale)
+                updatedBase.copy(compositeScore = scored.score, selectionRationale = "TCP-only preflight • ${scored.rationale}")
             )
             _serverHealthHistory.value = container.database.serverHealthDao().getRecentForServer(server.id, limit = 25)
             _isProbingSingle.value = false
@@ -238,7 +262,10 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
                 )
                 val scored = SmartSelector.scoreServer(updated, weights)
                 container.configRepository.updateServerHealth(
-                    updated.copy(compositeScore = scored.score, selectionRationale = scored.rationale)
+                    updated.copy(
+                        compositeScore = scored.score,
+                        selectionRationale = "Native VPN speed test through Concord SOCKS • ${scored.rationale}"
+                    )
                 )
                 postMessage(
                     "Speed test: ↓ ${res.downloadMbps?.let { "%.1f".format(it) } ?: "—"} / ↑ ${res.uploadMbps?.let { "%.1f".format(it) } ?: "—"} Mbps (${res.bytesTransferred / 1024} KB used)"
@@ -335,7 +362,7 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     fun runSmartSelection() {
-        // Smart selection must probe the current list first; stale/unknown ping values are never ranked.
+        // Fast-scan all TCP candidates, then confirm only the strongest few.
         if (_isProbing.value) return
         probeAllServers(selectBestAfter = true)
     }
@@ -346,57 +373,117 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
         probeJob?.cancel()
     }
 
+    private fun supportsTcpPreflight(server: ServerEntity): Boolean {
+        val protocol = server.protocol.uppercase()
+        val network = server.network.lowercase()
+        return protocol !in setOf("HYSTERIA2", "TUIC", "WIREGUARD") &&
+            !network.contains("udp") && !network.contains("quic")
+    }
+
+    private suspend fun applyProbeResults(
+        servers: List<ServerEntity>,
+        results: Map<Long, com.example.network.HealthChecker.HealthMeasurement>,
+        weights: SmartSelector.Weights
+    ) {
+        for (server in servers) {
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            val measurement = results[server.id] ?: continue
+            val failures = if (measurement.status == "UNREACHABLE") server.consecutiveFailures + 1 else 0
+            val updated = server.copy(
+                healthStatus = measurement.status,
+                latencyMs = measurement.latencyMs,
+                jitterMs = measurement.jitterMs,
+                packetLossPct = measurement.packetLossPct,
+                dnsMs = measurement.dnsMs,
+                stabilityScore = measurement.stabilityScore,
+                successRate = measurement.successRate,
+                lastTestedAt = System.currentTimeMillis(),
+                consecutiveFailures = failures,
+                cooldownUntil = if (failures > 0) SmartSelector.cooldownForFailures(failures) else 0L
+            )
+            val scored = SmartSelector.scoreServer(updated, weights)
+            container.configRepository.updateServerHealth(
+                updated.copy(compositeScore = scored.score, selectionRationale = "TCP-only preflight • ${scored.rationale}")
+            )
+        }
+    }
+
     private fun probeAllServers(selectBestAfter: Boolean) {
         if (_isProbing.value) return
         probeJob = viewModelScope.launch {
             _isProbing.value = true
             var cancelled = false
             try {
-                val list = container.configRepository.getAllServers()
-                if (list.isEmpty()) {
+                val allServers = container.configRepository.getAllServers()
+                if (allServers.isEmpty()) {
                     postMessage("هیچ سروری برای آزمایش وجود ندارد.")
                     return@launch
                 }
+                val tcpServers = allServers.filter(::supportsTcpPreflight)
+                val udpServers = allServers.size - tcpServers.size
                 val weights = SmartSelector.Weights.fromSettings(container.settingsRepository.get())
-                val results = container.healthChecker.probeBatch(list) { done, total ->
-                    _probeProgress.value = done to total
+
+                // Stage 1: one fast real TCP connect per TCP-capable node, highly parallel.
+                val quickResults: Map<Long, com.example.network.HealthChecker.HealthMeasurement> =
+                    if (tcpServers.isEmpty()) emptyMap() else {
+                    container.healthChecker.probeBatch(
+                        servers = tcpServers,
+                        maxConcurrency = 24,
+                        samples = 1,
+                        timeoutMs = 1_400
+                    ) { done, total ->
+                        _probeProgress.value = done to (total + if (selectBestAfter) 8 else 0)
+                    }
                 }
-                for (server in list) {
-                    kotlinx.coroutines.currentCoroutineContext().ensureActive()
-                    val m = results[server.id] ?: continue
-                    val fails = if (m.status == "UNREACHABLE") server.consecutiveFailures + 1 else 0
-                    val updatedBase = server.copy(
-                        healthStatus = m.status,
-                        latencyMs = m.latencyMs,
-                        jitterMs = m.jitterMs,
-                        packetLossPct = m.packetLossPct,
-                        dnsMs = m.dnsMs,
-                        stabilityScore = m.stabilityScore,
-                        successRate = m.successRate,
-                        lastTestedAt = System.currentTimeMillis(),
-                        consecutiveFailures = fails,
-                        cooldownUntil = if (fails > 0) SmartSelector.cooldownForFailures(fails) else 0L
-                    )
-                    val scored = SmartSelector.scoreServer(updatedBase, weights)
-                    container.configRepository.updateServerHealth(
-                        updatedBase.copy(compositeScore = scored.score, selectionRationale = scored.rationale)
-                    )
-                }
-                val healthyCount = results.values.count { it.status == "HEALTHY" }
-                val unknownCount = results.values.count { it.status == "UNKNOWN" }
+                applyProbeResults(tcpServers, quickResults, weights)
+
+                var confirmedCount = 0
                 if (selectBestAfter) {
+                    // Stage 2: only recheck the top eight eligible TCP candidates with two samples.
+                    val latestAfterQuick = container.configRepository.getAllServers()
+                    val confirmationList = latestAfterQuick
+                        .filter(::supportsTcpPreflight)
+                        .map { SmartSelector.scoreServer(it, weights) }
+                        .filter { it.eligible }
+                        .sortedByDescending { it.score }
+                        .take(8)
+                        .map { it.server }
+
+                    if (confirmationList.isNotEmpty()) {
+                        val confirmResults = container.healthChecker.probeBatch(
+                            servers = confirmationList,
+                            maxConcurrency = 8,
+                            samples = 2,
+                            timeoutMs = 1_700
+                        ) { done, total ->
+                            _probeProgress.value = (tcpServers.size + done) to (tcpServers.size + total)
+                        }
+                        applyProbeResults(confirmationList, confirmResults, weights)
+                        confirmedCount = confirmResults.count { it.value.status == "HEALTHY" }
+                    }
+
                     val latest = container.configRepository.getAllServers()
-                    val st = container.settingsRepository.get()
-                    val best = SmartSelector.selectBest(latest, weights, currentServerId = st.selectedServerId)
+                    val settings = container.settingsRepository.get()
+                    val best = SmartSelector.selectBest(
+                        servers = latest,
+                        weights = weights,
+                        currentServerId = settings.selectedServerId
+                    )
                     if (best != null) {
                         container.configRepository.updateServerHealth(best.server)
                         container.settingsRepository.update { it.copy(selectedServerId = best.server.id) }
-                        postMessage("انتخاب هوشمند: ${best.server.name} • ${best.server.latencyMs ?: "—"} ms")
+                        val protocolHint = if (best.server.protocol in setOf("HYSTERIA2", "TUIC", "WIREGUARD")) {
+                            " • قبلاً موفق؛ بدون تست TCP"
+                        } else ""
+                        postMessage("انتخاب هوشمند: ${best.server.name} • ${best.server.latencyMs ?: "—"} ms$protocolHint")
                     } else {
-                        postMessage("سرور سالم و قابل‌رتبه‌بندی پیدا نشد.")
+                        postMessage("هیچ نود قابل‌رتبه‌بندی پیدا نشد؛ نودهای UDP نیاز به اتصال بومی موفق دارند.")
                     }
+                    postMessage("تأیید نهایی: $confirmedCount گزینه از حداکثر ۸ نامزد برتر سالم بود؛ $udpServers نود UDP/QUIC از تست TCP کنار گذاشته شد.")
                 } else {
-                    postMessage("آزمایش پایان یافت: $healthyCount سالم، $unknownCount نامشخص از ${list.size} سرور.")
+                    val healthyCount = quickResults.values.count { it.status == "HEALTHY" }
+                    val unknownCount = quickResults.values.count { it.status == "UNKNOWN" }
+                    postMessage("آزمایش سریع پایان یافت: $healthyCount سالم، $unknownCount نامشخص از ${tcpServers.size} نود TCP؛ $udpServers نود UDP/QUIC با تست TCP سنجیده نشد.")
                 }
             } catch (cancel: CancellationException) {
                 cancelled = true
@@ -414,38 +501,63 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
 
     fun addUrlSource(name: String, description: String, url: String) {
         viewModelScope.launch {
-            val validationError = container.sourceFetcher.validateUrl(url)
-            if (validationError != null) {
-                postMessage("Blocked: $validationError")
-                return@launch
+            try {
+                val validationError = container.sourceFetcher.validateUrl(url)
+                if (validationError != null) {
+                    postMessage("Blocked: $validationError")
+                    return@launch
+                }
+                val id = container.configRepository.addSource(name, description, "URL", url)
+                val src = container.configRepository.getSourceById(id)
+                if (src == null) {
+                    postMessage("منبع ذخیره نشد؛ دوباره تلاش کنید.")
+                    return@launch
+                }
+                if (src.url.isBlank()) {
+                    postMessage(src.lastError ?: "ذخیرهٔ امن لینک اشتراک ناموفق بود؛ اتصال شبکه انجام نشد.")
+                    return@launch
+                }
+                _isRefreshingSources.value = true
+                val res = try {
+                    container.sourceManager.refreshSource(src)
+                } finally {
+                    _isRefreshingSources.value = false
+                }
+                if (res.success) {
+                    val scanSummary = res.report?.selectionSummary?.let { " • $it" }.orEmpty()
+                    postMessage("Added '${res.sourceName}': ${res.report?.activeNodeCount ?: res.report?.validNodes?.size ?: 0} active, ${res.report?.duplicateCount ?: 0} dup$scanSummary")
+                } else {
+                    postMessage("Source saved with error: ${res.error}")
+                }
+                refreshSecurityAudit()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                _isRefreshingSources.value = false
+                postMessage("ذخیرهٔ امن لینک اشتراک انجام نشد: ${error.message ?: "خطای Android Keystore"}")
             }
-            val id = container.configRepository.addSource(name, description, "URL", url)
-            val src = container.configRepository.getSourceById(id) ?: return@launch
-            _isRefreshingSources.value = true
-            val res = container.sourceManager.refreshSource(src)
-            _isRefreshingSources.value = false
-            if (res.success) {
-                postMessage("Added '${res.sourceName}': ${res.report?.validNodes?.size ?: 0} valid, ${res.report?.duplicateCount ?: 0} dup")
-            } else {
-                postMessage("Source saved with error: ${res.error}")
-            }
-            refreshSecurityAudit()
         }
     }
 
     fun updateSource(source: SourceEntity, name: String, description: String, url: String) {
         viewModelScope.launch {
-            if (source.sourceType == "URL") {
-                val err = container.sourceFetcher.validateUrl(url)
-                if (err != null) {
-                    postMessage("Blocked: $err")
-                    return@launch
+            try {
+                if (source.sourceType == "URL") {
+                    val err = container.sourceFetcher.validateUrl(url)
+                    if (err != null) {
+                        postMessage("Blocked: $err")
+                        return@launch
+                    }
                 }
+                container.configRepository.updateSourceMetadata(
+                    source.copy(name = name.trim().take(80), description = description.trim().take(240), url = url.trim())
+                )
+                postMessage("Source updated")
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                postMessage("به‌روزرسانی منبع انجام نشد: ${error.message ?: "خطای Android Keystore"}")
             }
-            container.configRepository.updateSourceMetadata(
-                source.copy(name = name.trim().take(80), description = description.trim().take(240), url = url.trim())
-            )
-            postMessage("Source updated")
         }
     }
 
@@ -484,9 +596,10 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
             _isRefreshingSources.value = true
             val res = container.sourceManager.refreshSource(source)
             _isRefreshingSources.value = false
+            val scanSummary = res.report?.selectionSummary?.let { " • $it" }.orEmpty()
             postMessage(
-                if (res.success) "Refreshed '${res.sourceName}': ${res.report?.validNodes?.size ?: 0} valid"
-                else "Error refreshing '${res.sourceName}': ${res.error}"
+                if (res.success) "Refreshed '${res.sourceName}': ${res.report?.activeNodeCount ?: res.report?.validNodes?.size ?: 0} active$scanSummary"
+                else "Error refreshing '${res.sourceName}': ${res.error ?: res.report?.selectionSummary}"
             )
             refreshSecurityAudit()
         }
@@ -499,7 +612,8 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
             _isRefreshingSources.value = false
             _lastBatchSyncResults.value = results
             val ok = results.count { it.success }
-            postMessage("Synced $ok / ${results.size} enabled URL source(s)")
+            val retained = results.sumOf { it.report?.activeNodeCount ?: it.report?.validNodes?.size ?: 0 }
+            postMessage("Synced $ok / ${results.size} sources; $retained active nodes retained (max 30 per source)")
             refreshSecurityAudit()
         }
     }

@@ -57,14 +57,14 @@ object SmartSelector {
         if (!server.isValid) {
             return ScoredServer(server, 0f, "Excluded: invalid config", eligible = false)
         }
-        if (server.healthStatus == "UNREACHABLE") {
+        if (server.healthStatus == "UNREACHABLE" && !server.isLastSuccessful) {
             return ScoredServer(server, 0f, "Excluded: unreachable on last probe", eligible = false)
         }
         if (server.cooldownUntil > nowMs) {
             val secsLeft = ((server.cooldownUntil - nowMs) / 1000L).coerceAtLeast(1L)
             return ScoredServer(server, 0f, "Cooling down after failure (${secsLeft}s left)", eligible = false)
         }
-        if (server.healthStatus == "UNKNOWN" && server.latencyMs == null) {
+        if (server.healthStatus == "UNKNOWN" && server.latencyMs == null && !server.isLastSuccessful) {
             return ScoredServer(server, 0f, "Untested — probe required before ranking", eligible = false)
         }
 
@@ -72,7 +72,7 @@ object SmartSelector {
         val latencyNorm = server.latencyMs?.let { rtt ->
             // 0ms -> 100, 1000ms+ -> 0
             (100f - (rtt.toFloat() / 10f)).coerceIn(0f, 100f)
-        } ?: 0f
+        } ?: if (server.isLastSuccessful) 55f else 0f
         val lossNorm = server.packetLossPct?.let { (100f - it).coerceIn(0f, 100f) } ?: 50f
         val speedNorm = server.downloadMbps?.let { (it * 2f).coerceIn(0f, 100f) } ?: 45f // Neutral until user runs speed test
         val historyNorm = server.successRate.coerceIn(0f, 100f)

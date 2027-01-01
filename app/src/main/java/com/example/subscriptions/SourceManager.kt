@@ -16,7 +16,8 @@ import kotlinx.coroutines.sync.withPermit
  */
 class SourceManager(
     private val configRepository: ConfigRepository,
-    private val fetcher: SourceFetcher = SourceFetcher()
+    private val fetcher: SourceFetcher = SourceFetcher(),
+    private val nodeSelector: FastNodeSelector = FastNodeSelector()
 ) {
 
     data class SourceSyncResult(
@@ -31,14 +32,22 @@ class SourceManager(
         if (!source.enabled) {
             return SourceSyncResult(source.id, source.name, false, error = "Source is disabled")
         }
-        if (source.sourceType != "URL" || source.url.isBlank()) {
+        if (source.sourceType != "URL") {
             return SourceSyncResult(source.id, source.name, false, error = "Local source cannot be fetched over network")
+        }
+        if (source.url.isBlank()) {
+            return SourceSyncResult(
+                source.id,
+                source.name,
+                false,
+                error = source.lastError ?: "Source URL is unavailable; secure storage could not unlock it."
+            )
         }
 
         return when (val result = fetcher.fetch(source.url)) {
             is SourceFetcher.FetchResult.Success -> {
                 try {
-                    val report = configRepository.ingestRawConfig(source.id, result.body)
+                    val report = configRepository.ingestRawConfig(source.id, result.body, nodeSelector = nodeSelector::select)
                     SourceSyncResult(
                         sourceId = source.id,
                         sourceName = source.name,
@@ -46,7 +55,7 @@ class SourceManager(
                             (report.validNodes.isNotEmpty() || report.duplicateCount > 0),
                         report = report,
                         error = report.anomalyWarning ?: if (report.validNodes.isEmpty() && report.duplicateCount == 0) {
-                            report.invalidEntries.firstOrNull() ?: "No valid nodes extracted"
+                            report.selectionSummary ?: report.invalidEntries.firstOrNull() ?: "No valid nodes extracted"
                         } else null
                     )
                 } catch (cancelled: CancellationException) {
@@ -64,8 +73,9 @@ class SourceManager(
         }
     }
 
-    suspend fun refreshAllEnabled(maxConcurrency: Int = 4): List<SourceSyncResult> = coroutineScope {
-        val semaphore = Semaphore(maxConcurrency.coerceIn(1, 8))
+    suspend fun refreshAllEnabled(maxConcurrency: Int = 2): List<SourceSyncResult> = coroutineScope {
+        // Each source scan uses bounded parallel probes. Limit simultaneous source scans too.
+        val semaphore = Semaphore(maxConcurrency.coerceIn(1, 3))
         val sources = configRepository.getAllSources().filter { it.enabled && it.sourceType == "URL" }
         sources.map { source ->
             async {
@@ -98,7 +108,7 @@ class SourceManager(
             autoUpdate = false
         )
         return try {
-            val report = configRepository.ingestRawConfig(sourceId, content)
+            val report = configRepository.ingestRawConfig(sourceId, content, nodeSelector = nodeSelector::select)
             SourceSyncResult(
                 sourceId = sourceId,
                 sourceName = name,
@@ -106,7 +116,7 @@ class SourceManager(
                     (report.validNodes.isNotEmpty() || report.duplicateCount > 0),
                 report = report,
                 error = report.anomalyWarning ?: if (report.validNodes.isEmpty() && report.duplicateCount == 0) {
-                    report.invalidEntries.firstOrNull() ?: "No valid nodes found"
+                    report.selectionSummary ?: report.invalidEntries.firstOrNull() ?: "No valid nodes found"
                 } else null
             )
         } catch (cancelled: CancellationException) {

@@ -114,6 +114,9 @@ fun YaldaVpnApp(viewModel: MainViewModel) {
     val context = LocalContext.current
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val servers by viewModel.servers.collectAsStateWithLifecycle()
+    val activeNodeCounts = remember(servers) {
+        servers.groupingBy { it.sourceId }.eachCount()
+    }
     val sources by viewModel.sources.collectAsStateWithLifecycle()
     val history by viewModel.history.collectAsStateWithLifecycle()
     val reports by viewModel.diagnosticReports.collectAsStateWithLifecycle()
@@ -228,6 +231,7 @@ fun YaldaVpnApp(viewModel: MainViewModel) {
                 coreStatus = coreStatus,
                 networkState = networkState,
                 selectedServer = selectedServer,
+                allServers = servers,
                 settings = settings,
                 sourceCount = sources.size,
                 publicIp = publicIp,
@@ -269,6 +273,7 @@ fun YaldaVpnApp(viewModel: MainViewModel) {
                 strings = strings,
                 sources = sources,
                 revisions = revisions,
+                activeNodeCounts = activeNodeCounts,
                 isRefreshing = isRefreshing,
                 onAddUrl = viewModel::addUrlSource,
                 onUpdateSource = viewModel::updateSource,

@@ -87,6 +87,7 @@ fun SourcesScreen(
     strings: AppStrings,
     sources: List<SourceEntity>,
     revisions: List<ConfigurationEntity>,
+    activeNodeCounts: Map<Long, Int> = emptyMap(),
     isRefreshing: Boolean,
     onAddUrl: (name: String, desc: String, url: String) -> Unit,
     onUpdateSource: (SourceEntity, name: String, desc: String, url: String) -> Unit,
@@ -384,6 +385,7 @@ fun SourcesScreen(
                         SourceCard(
                             strings = strings,
                             source = source,
+                            activeNodeCount = activeNodeCounts[source.id] ?: 0,
                             onToggle = { onToggleEnabled(source, it) },
                             onRefresh = { onRefreshSource(source) },
                             onCopyUrl = { copyToClipboard(source.name, source.url) },
@@ -739,6 +741,7 @@ private fun SourceSummaryTile(
 private fun SourceCard(
     strings: AppStrings,
     source: SourceEntity,
+    activeNodeCount: Int,
     onToggle: (Boolean) -> Unit,
     onRefresh: () -> Unit,
     onCopyUrl: () -> Unit,
@@ -846,6 +849,16 @@ private fun SourceCard(
                 SourceMetric(strings.duplicates, source.duplicateCount, Modifier.weight(1f), MaterialTheme.colorScheme.secondary)
                 SourceMetric(strings.invalid, source.invalidCount, Modifier.weight(1f), if (source.invalidCount > 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
             }
+            Text(
+                text = if (strings.isRtl) {
+                    "نود فعال برای اتصال: $activeNodeCount از حداکثر ۳۰  •  کانفیگ معتبر در منبع: ${source.validCount}"
+                } else {
+                    "Active for connection: $activeNodeCount / 30 max  •  Valid configs in feed: ${source.validCount}"
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.testTag("source_active_node_count_${source.id}")
+            )
 
             source.anomalyWarning?.let { warning ->
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {

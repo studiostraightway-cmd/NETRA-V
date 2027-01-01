@@ -2,6 +2,7 @@ package com.example.storage
 
 import androidx.room.withTransaction
 import com.example.security.LogRedactor
+import com.example.security.SecureStoragePort
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -9,7 +10,10 @@ import org.json.JSONObject
  * Portable JSON backup & atomic restore for Yalda VPN 2.0.
  * Optionally excludes raw secrets/tokens so users can safely export settings & source metadata.
  */
-class BackupManager(private val db: YaldaDatabase) {
+class BackupManager(
+    private val db: YaldaDatabase,
+    private val secureStorage: SecureStoragePort
+) {
 
     data class RestoreResult(
         val success: Boolean,
@@ -62,7 +66,8 @@ class BackupManager(private val db: YaldaDatabase) {
                 put("name", s.name)
                 put("description", s.description)
                 put("sourceType", s.sourceType)
-                put("url", if (includeSecrets) s.url else LogRedactor.redact(s.url))
+                val sourceUrl = if (s.url.isBlank()) "" else secureStorage.decrypt(s.url)
+                put("url", if (includeSecrets) sourceUrl else LogRedactor.redact(sourceUrl))
                 put("enabled", s.enabled)
                 put("autoUpdate", s.autoUpdate)
                 put("updateIntervalHours", s.updateIntervalHours)
@@ -118,7 +123,11 @@ class BackupManager(private val db: YaldaDatabase) {
                     settingsRestored = true
                 }
 
-                val existingUrls = db.sourceDao().getAll().map { it.url }.toSet()
+                val existingUrls = db.sourceDao().getAll().mapNotNull { row ->
+                    row.url.takeIf { it.isNotBlank() }?.let { stored ->
+                        runCatching { secureStorage.decrypt(stored) }.getOrNull()
+                    }
+                }.toSet()
                 val arr = root.optJSONArray("sources") ?: JSONArray()
                 for (i in 0 until arr.length()) {
                     val obj = arr.optJSONObject(i) ?: continue
@@ -131,7 +140,7 @@ class BackupManager(private val db: YaldaDatabase) {
                             name = name,
                             description = obj.optString("description", "").take(240),
                             sourceType = obj.optString("sourceType", if (url.isNotEmpty()) "URL" else "FILE"),
-                            url = url,
+                            url = if (url.isBlank()) "" else secureStorage.encrypt(url),
                             enabled = obj.optBoolean("enabled", true),
                             autoUpdate = obj.optBoolean("autoUpdate", true),
                             updateIntervalHours = obj.optInt("updateIntervalHours", 6).coerceIn(1, 168)

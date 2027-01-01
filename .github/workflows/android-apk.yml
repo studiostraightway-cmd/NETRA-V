@@ -92,11 +92,20 @@ jobs:
           done
           ls -lh "$APK"
 
+      - name: Prepare versioned debug APK and checksum
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p build-artifacts/v0.5.3/debug
+          cp app/build/outputs/apk/debug/app-debug.apk build-artifacts/v0.5.3/debug/NETRA-V-v0.5.3-debug-universal.apk
+          (cd build-artifacts/v0.5.3/debug && sha256sum *.apk > SHA256SUMS)
+          printf 'versionName=0.5.3\\nversionCode=8\\ncommit=%s\\n' "$GITHUB_SHA" > build-artifacts/v0.5.3/debug/BUILD-METADATA.txt
+
       - name: Upload native-enabled debug APK
         uses: actions/upload-artifact@v4
         with:
-          name: NETRA-V-debug-native-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: NETRA-V-v0.5.3-debug-native-apk
+          path: build-artifacts/v0.5.3/debug/*
           if-no-files-found: error
           retention-days: 30
 
@@ -139,11 +148,23 @@ jobs:
             ls -lh "$apk"
           done
 
+      - name: Prepare versioned optimized APKs and checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          OUT="app/build/outputs/apk/optimized"
+          mkdir -p build-artifacts/v0.5.3/optimized
+          cp "$OUT/app-arm64-v8a-optimized.apk" build-artifacts/v0.5.3/optimized/NETRA-V-v0.5.3-arm64-v8a.apk
+          cp "$OUT/app-armeabi-v7a-optimized.apk" build-artifacts/v0.5.3/optimized/NETRA-V-v0.5.3-armeabi-v7a.apk
+          cp "$OUT/app-universal-optimized.apk" build-artifacts/v0.5.3/optimized/NETRA-V-v0.5.3-universal.apk
+          (cd build-artifacts/v0.5.3/optimized && sha256sum *.apk > SHA256SUMS)
+          printf 'versionName=0.5.3\\nversionCode=8\\ncommit=%s\\n' "$GITHUB_SHA" > build-artifacts/v0.5.3/optimized/BUILD-METADATA.txt
+
       - name: Upload optimized APK variants
         uses: actions/upload-artifact@v4
         with:
-          name: NETRA-V-v0.2.1-optimized-apks
-          path: app/build/outputs/apk/optimized/*.apk
+          name: NETRA-V-v0.5.3-optimized-apks
+          path: build-artifacts/v0.5.3/optimized/*
           if-no-files-found: error
           retention-days: 30
 

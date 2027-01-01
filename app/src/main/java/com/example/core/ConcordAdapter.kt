@@ -140,13 +140,14 @@ class ConcordAdapter(private val workDir: File) : CoreInterface {
             engineStarted = true
 
             // Never report a live tunnel for a node that Concord quarantined or refused.
+            val selectedGroup = if (request.routingMode.equals("GLOBAL", ignoreCase = true)) "GLOBAL" else "NETRA-PRIMARY"
             val groupsResult = core.call("proxy.groups", JSONObject(), 15_000L)
             val groups = groupsResult.optJSONArray("groups") ?: JSONArray()
-            val hasNetraGroup = (0 until groups.length()).any { index ->
-                groups.optJSONObject(index)?.optString("name") == "NETRA-PRIMARY"
+            val hasSelectedGroup = (0 until groups.length()).any { index ->
+                groups.optJSONObject(index)?.optString("name") == selectedGroup
             }
-            if (!hasNetraGroup) {
-                throw IOException("Concord did not accept the selected node into NETRA-PRIMARY")
+            if (!hasSelectedGroup) {
+                throw IOException("Concord did not accept the selected node into $selectedGroup")
             }
             val nodes = groupsResult.optJSONArray("nodes") ?: JSONArray()
             val nodeAvailable = (0 until nodes.length()).any { index ->
@@ -157,7 +158,7 @@ class ConcordAdapter(private val workDir: File) : CoreInterface {
             }
             core.call(
                 "proxy.select",
-                JSONObject().put("group", "NETRA-PRIMARY").put("proxy", request.nodeName),
+                JSONObject().put("group", selectedGroup).put("proxy", request.nodeName),
                 15_000L
             )
 

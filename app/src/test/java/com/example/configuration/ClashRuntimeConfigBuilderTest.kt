@@ -15,13 +15,18 @@ import java.util.Base64
 @Config(sdk = [36])
 class ClashRuntimeConfigBuilderTest {
 
-    private fun build(raw: String): ClashRuntimeConfigBuilder.Result =
+    private fun build(
+        raw: String,
+        routingMode: String = "RULE_BASED",
+        ipv6Enabled: Boolean = false
+    ): ClashRuntimeConfigBuilder.Result =
         ClashRuntimeConfigBuilder.build(
             rawProxyBlock = raw,
             nodeName = "NETRA Test Node",
             dnsPrimary = "1.1.1.1",
             dnsSecondary = "8.8.8.8",
-            ipv6Enabled = false
+            ipv6Enabled = ipv6Enabled,
+            routingMode = routingMode
         )
 
     private fun proxy(result: ClashRuntimeConfigBuilder.Result): JSONObject {
@@ -145,5 +150,129 @@ class ClashRuntimeConfigBuilderTest {
         assertTrue(yaml.contains("    server: edge.example"))
         assertTrue(yaml.contains("    password: secret"))
     }
+
+    @Test
+    fun globalRoutingModeUsesGlobalGroupInJsonProfile() {
+        val raw = JSONObject()
+            .put("type", "ss")
+            .put("server", "edge.example")
+            .put("port", 443)
+            .put("cipher", "aes-128-gcm")
+            .put("password", "test-secret")
+            .toString()
+        val result = build(raw, routingMode = "GLOBAL")
+        assertTrue("Expected a JSON profile, got $result", result is ClashRuntimeConfigBuilder.Result.Success)
+        val profile = JSONObject((result as ClashRuntimeConfigBuilder.Result.Success).profileYaml)
+        assertEquals("global", profile.getString("mode"))
+        assertEquals("GLOBAL", profile.getJSONArray("proxy-groups").getJSONObject(0).getString("name"))
+        assertFalse(profile.has("rules"))
+    }
+
+    @Test
+    fun bypassLanModeAddsPrivateNetworkDirectRulesBeforeProxyFallback() {
+        val raw = "- name: Original node\n" +
+            "  type: trojan\n" +
+            "  server: edge.example\n" +
+            "  port: 443\n" +
+            "  password: test-secret\n" +
+            "  sni: edge.example"
+        val result = build(raw, routingMode = "BYPASS_LAN", ipv6Enabled = true)
+        assertTrue("Expected a converted YAML profile, got $result", result is ClashRuntimeConfigBuilder.Result.Success)
+        val yaml = (result as ClashRuntimeConfigBuilder.Result.Success).profileYaml
+        val lanRule = yaml.indexOf("IP-CIDR,192.168.0.0/16,DIRECT,no-resolve")
+        val ipv6Rule = yaml.indexOf("IP-CIDR6,fc00::/7,DIRECT,no-resolve")
+        val fallbackRule = yaml.indexOf("MATCH,NETRA-PRIMARY")
+        assertTrue(lanRule >= 0)
+        assertTrue(ipv6Rule > lanRule)
+        assertTrue(fallbackRule > ipv6Rule)
+        assertTrue(yaml.contains("DOMAIN-SUFFIX,local,DIRECT"))
+    }
+
+    @Test
+    fun convertsTuicUriWithUdpRelayAndTlsServerName() {
+        val uri = "tuic://123e4567-e89b-12d3-a456-426614174000:tuic-secret@edge.example:443" +
+            "?congestion_control=bbr&udp_relay_mode=native&sni=cdn.example&alpn=h3#TUIC%20Fallback"
+        val result = build(uri)
+        assertTrue("Expected a converted TUIC profile, got $result", result is ClashRuntimeConfigBuilder.Result.Success)
+        val profile = JSONObject((result as ClashRuntimeConfigBuilder.Result.Success).profileYaml)
+        val proxy = profile.getJSONArray("proxies").getJSONObject(0)
+        assertEquals("tuic", proxy.getString("type"))
+        assertEquals("123e4567-e89b-12d3-a456-426614174000", proxy.getString("uuid"))
+        assertEquals("tuic-secret", proxy.getString("password"))
+        assertEquals("bbr", proxy.getString("congestion-control"))
+        assertEquals("native", proxy.getString("udp-relay-mode"))
+        assertEquals("cdn.example", proxy.getString("servername"))
+        assertEquals("h3", proxy.getJSONArray("alpn").getString(0))
+    }
+
+    @Test
+    fun rejectsVlessRealityOverWebSocketUri() {
+        val uri = "vless://123e4567-e89b-12d3-a456-426614174000@node.example:443" +
+            "?encryption=none&security=reality&sni=cdn.example&fp=chrome&pbk=public-key&type=ws&path=%2Fedge"
+        val result = build(uri)
+        assertFalse(result is ClashRuntimeConfigBuilder.Result.Success)
+        assertNotNull((result as ClashRuntimeConfigBuilder.Result.Failure).reason)
+    }
+
+    @Test
+    fun rejectsSingBoxVlessRealityOverWebSocket() {
+        val raw = """
+            {
+              "type": "vless",
+              "server": "edge.example",
+              "server_port": 443,
+              "uuid": "123e4567-e89b-12d3-a456-426614174000",
+              "tls": {
+                "enabled": true,
+                "server_name": "cdn.example",
+                "reality": {
+                  "enabled": true,
+                  "public_key": "reality-public-key"
+                }
+              },
+              "transport": {
+                "type": "ws",
+                "path": "/edge"
+              }
+            }
+        """.trimIndent()
+        val result = build(raw)
+        assertFalse(result is ClashRuntimeConfigBuilder.Result.Success)
+        assertNotNull((result as ClashRuntimeConfigBuilder.Result.Failure).reason)
+    }
+
+    @Test
+    fun rejectsClashYamlVlessRealityOverWebSocket() {
+        val raw = "- name: Original node\n" +
+            "  type: vless\n" +
+            "  server: edge.example\n" +
+            "  port: 443\n" +
+            "  uuid: 123e4567-e89b-12d3-a456-426614174000\n" +
+            "  tls: true\n" +
+            "  network: ws\n" +
+            "  reality-opts:\n" +
+            "    public-key: reality-public-key\n" +
+            "  ws-opts:\n" +
+            "    path: /edge"
+        val result = build(raw)
+        assertFalse(result is ClashRuntimeConfigBuilder.Result.Success)
+        assertNotNull((result as ClashRuntimeConfigBuilder.Result.Failure).reason)
+    }
+    @Test
+    fun rejectsClashYamlUnsupportedXhttpTransport() {
+        val raw = "- name: Original node\n" +
+            "  type: vless\n" +
+            "  server: edge.example\n" +
+            "  port: 443\n" +
+            "  uuid: 123e4567-e89b-12d3-a456-426614174000\n" +
+            "  tls: true\n" +
+            "  network: xhttp\n" +
+            "  xhttp-opts:\n" +
+            "    path: /edge"
+        val result = build(raw)
+        assertFalse(result is ClashRuntimeConfigBuilder.Result.Success)
+        assertNotNull((result as ClashRuntimeConfigBuilder.Result.Failure).reason)
+    }
+
 
 }

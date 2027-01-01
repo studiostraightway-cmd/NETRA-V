@@ -451,13 +451,31 @@ private fun ServerRowCard(
     onSelect: () -> Unit,
     onInspect: () -> Unit
 ) {
-    val healthLabel = when (server.healthStatus.uppercase()) {
-        "HEALTHY" -> strings.healthHealthy
-        "DEGRADED" -> strings.healthDegraded
-        "UNREACHABLE" -> strings.healthUnreachable
-        else -> strings.healthUnknown
+    val isUdpProtocol = server.protocol.uppercase() in setOf("HYSTERIA2", "TUIC", "WIREGUARD") ||
+        server.network.contains("udp", ignoreCase = true) ||
+        server.network.contains("quic", ignoreCase = true)
+    val healthLabel = when {
+        isUdpProtocol && server.isLastSuccessful ->
+            if (strings.isRtl) "اتصال واقعی قبلی" else "Previously connected"
+        server.selectionRationale.startsWith("UDP/QUIC reserve") ->
+            if (strings.isRtl) "UDP/QUIC تأییدنشده" else "UDP/QUIC unverified"
+        server.selectionRationale.startsWith("TCP handshake") ||
+            server.selectionRationale.startsWith("TCP-only preflight") -> when (server.healthStatus.uppercase()) {
+                "HEALTHY" -> if (strings.isRtl) "پورت TCP در دسترس" else "TCP reachable"
+                "DEGRADED" -> if (strings.isRtl) "TCP ناپایدار" else "TCP unstable"
+                else -> strings.healthUnknown
+            }
+        else -> when (server.healthStatus.uppercase()) {
+            "HEALTHY" -> strings.healthHealthy
+            "DEGRADED" -> strings.healthDegraded
+            "UNREACHABLE" -> strings.healthUnreachable
+            else -> strings.healthUnknown
+        }
     }
-    val statusCol = healthColor(server.healthStatus)
+    val statusCol = when {
+        isUdpProtocol && server.isLastSuccessful -> healthColor("HEALTHY")
+        else -> healthColor(server.healthStatus)
+    }
 
     Surface(
         modifier = Modifier
