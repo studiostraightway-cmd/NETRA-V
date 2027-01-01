@@ -57,6 +57,8 @@ class BackupManager(
             put("activeCoreId", settings.activeCoreId)
             put("socksPort", settings.socksPort)
             put("httpPort", settings.httpPort)
+            put("networkProfile", settings.networkProfile)
+            put("tlsClientFingerprint", settings.tlsClientFingerprint)
         })
 
         val sources = db.sourceDao().getAll()
@@ -117,7 +119,13 @@ class BackupManager(
                             loggingLevel = st.optString("loggingLevel", current.loggingLevel),
                             activeCoreId = st.optString("activeCoreId", current.activeCoreId),
                             socksPort = st.optInt("socksPort", current.socksPort).coerceIn(1024, 65535),
-                            httpPort = st.optInt("httpPort", current.httpPort).coerceIn(1024, 65535)
+                            httpPort = st.optInt("httpPort", current.httpPort).coerceIn(1024, 65535),
+                            networkProfile = st.optString("networkProfile", current.networkProfile)
+                                .uppercase().takeIf { it in setOf("AUTO", "RESTRICTED", "TCP_ONLY") }
+                                ?: current.networkProfile,
+                            tlsClientFingerprint = st.optString("tlsClientFingerprint", current.tlsClientFingerprint)
+                                .uppercase().takeIf { it in setOf("AUTO", "CHROME", "CHROME120", "RANDOM") }
+                                ?: current.tlsClientFingerprint
                         )
                     )
                     settingsRestored = true
