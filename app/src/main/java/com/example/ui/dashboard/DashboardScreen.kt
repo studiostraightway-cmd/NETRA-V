@@ -63,6 +63,7 @@ import com.example.ui.components.StatusPill
 import com.example.ui.components.formatDuration
 import com.example.ui.components.formatRate
 import com.example.ui.i18n.AppStrings
+import com.example.ui.PublicIpUiState
 import com.example.ui.theme.YaldaAmber
 import com.example.ui.theme.YaldaEmerald
 import com.example.ui.theme.YaldaMoonCyan
@@ -77,6 +78,8 @@ fun DashboardScreen(
     selectedServer: ServerEntity?,
     settings: AppSettingsEntity,
     sourceCount: Int,
+    publicIp: PublicIpUiState,
+    onRefreshPublicIp: () -> Unit,
     onToggleConnect: () -> Unit,
     onOpenServers: () -> Unit,
     onOpenSources: () -> Unit,
@@ -102,9 +105,12 @@ fun DashboardScreen(
     }
 
     val buttonLabel = when (connectionState.phase) {
-        ConnectionPhase.CONNECTED, ConnectionPhase.CONNECTING, ConnectionPhase.RECOVERING -> strings.disconnect
-        ConnectionPhase.ERROR -> if (strings.isRtl) "پاکسازی خطا" else "Clear Error"
-        else -> strings.connect
+        ConnectionPhase.CONNECTED -> if (strings.isRtl) "قطع اتصال" else "Disconnect"
+        ConnectionPhase.CONNECTING -> if (strings.isRtl) "لغو اتصال" else "Cancel"
+        ConnectionPhase.RECOVERING -> if (strings.isRtl) "توقف تلاش" else "Stop retry"
+        ConnectionPhase.DISCONNECTING -> if (strings.isRtl) "در حال قطع…" else "Disconnecting…"
+        ConnectionPhase.ERROR -> if (strings.isRtl) "تلاش مجدد" else "Retry"
+        ConnectionPhase.DISCONNECTED -> if (strings.isRtl) "اتصال امن" else "Connect securely"
     }
     val batterySaver = settings.batteryOptimizationMode.uppercase() in setOf("POWER_SAVER", "AGGRESSIVE", "BATTERY_SAVER")
 
@@ -357,6 +363,12 @@ fun DashboardScreen(
                         }
                     }
 
+                    PublicIpCard(
+                        state = publicIp,
+                        isRtl = strings.isRtl,
+                        onRefresh = onRefreshPublicIp
+                    )
+
                     // 2x2 Essential Telemetry Grid
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -481,6 +493,89 @@ fun DashboardScreen(
             }
 
             Spacer(Modifier.height(24.dp))
+        }
+    }
+}
+
+
+@Composable
+private fun PublicIpCard(
+    state: PublicIpUiState,
+    isRtl: Boolean,
+    onRefresh: () -> Unit
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.48f)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Public,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(21.dp)
+            )
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = when {
+                        state.viaVpn -> if (isRtl) "IP خروجی VPN" else "VPN exit IP"
+                        else -> if (isRtl) "IP فعلی اینترنت" else "Current public IP"
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    text = when {
+                        state.isLoading -> if (isRtl) "در حال بررسی…" else "Checking…"
+                        state.currentIp != null -> state.currentIp
+                        else -> if (isRtl) "نامشخص" else "Unavailable"
+                    },
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (state.viaVpn && state.previousIp != null) {
+                    val changed = state.currentIp != null && state.currentIp != state.previousIp
+                    Text(
+                        text = if (isRtl) {
+                            "قبل از اتصال: ${state.previousIp}  •  " +
+                                if (changed) "IP تغییر کرده" else if (state.currentIp == null) "تغییر IP تأیید نشد" else "IP یکسان است"
+                        } else {
+                            "Before: ${state.previousIp}  •  " +
+                                if (changed) "IP changed" else if (state.currentIp == null) "Change not confirmed" else "Same IP"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (changed) YaldaEmerald else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                } else if (state.error != null && !state.isLoading) {
+                    Text(
+                        text = state.error,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.error,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            IconButton(
+                onClick = onRefresh,
+                enabled = !state.isLoading,
+                modifier = Modifier.testTag("dashboard_refresh_public_ip")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.CloudSync,
+                    contentDescription = if (isRtl) "بررسی دوباره IP" else "Refresh IP",
+                    tint = MaterialTheme.colorScheme.primary
+                )
+            }
         }
     }
 }
