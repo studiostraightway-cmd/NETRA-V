@@ -1,5 +1,5 @@
 import unittest
-from netra_select import _brand_name, _export_uri, parse_payload, Candidate
+from netra_select import _brand_name, _export_uri, _balance_candidates_by_source, parse_payload, Candidate
 
 SOURCE={"name":"Test community feed","url":"https://raw.githubusercontent.com/example/repo/main/test.yaml"}
 
@@ -18,6 +18,33 @@ class NetraSelectParserTests(unittest.TestCase):
         self.assertEqual(1,len(nodes))
         self.assertEqual("vless",nodes[0].protocol)
         self.assertEqual("tcp",nodes[0].network)
+
+    def test_large_source_cannot_starve_smaller_sources(self):
+        def node(source_name, source_url, index):
+            return Candidate(
+                name=f"{source_name} {index}",
+                protocol="vless",
+                host=f"{source_name.lower()}-{index}.example",
+                port=443,
+                network="tcp",
+                feed_format="yaml",
+                raw={},
+                source_name=source_name,
+                source_url=source_url,
+                fingerprint=f"{source_name}-{index}",
+            )
+
+        candidates = (
+            [node("Large", "https://raw.githubusercontent.com/a/b/main/list.yaml", i) for i in range(100)]
+            + [node("Small", "https://raw.githubusercontent.com/c/d/main/list.yaml", i) for i in range(10)]
+        )
+        balanced, per_source_limit = _balance_candidates_by_source(candidates, 12)
+        counts = {}
+        for item in balanced:
+            counts[item.source_name] = counts.get(item.source_name, 0) + 1
+        self.assertEqual(6, per_source_limit)
+        self.assertEqual(12, len(balanced))
+        self.assertEqual({"Large": 6, "Small": 6}, counts)
 
     def test_parses_vless_uri_and_brands_display_name(self):
         nodes=parse_payload("vless://uuid@example.com:443?security=tls&type=grpc#Frankfurt",SOURCE)
