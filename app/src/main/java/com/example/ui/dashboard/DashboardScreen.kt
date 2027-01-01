@@ -59,6 +59,7 @@ import com.example.storage.ServerEntity
 import com.example.ui.components.ConnectOrb
 import com.example.ui.components.CyberGlobe
 import com.example.ui.components.MetricCard
+import com.example.ui.components.OfflineWorldMapBackdrop
 import com.example.ui.components.StatusPill
 import com.example.ui.components.formatDuration
 import com.example.ui.components.formatRate
@@ -76,6 +77,7 @@ fun DashboardScreen(
     coreStatus: CoreStatus,
     networkState: NetworkSnapshot,
     selectedServer: ServerEntity?,
+    allServers: List<ServerEntity>,
     settings: AppSettingsEntity,
     sourceCount: Int,
     publicIp: PublicIpUiState,
@@ -206,9 +208,16 @@ fun DashboardScreen(
                             .graphicsLayer {},
                         contentAlignment = Alignment.Center
                     ) {
+                        OfflineWorldMapBackdrop(
+                            servers = allServers,
+                            selectedServer = selectedServer,
+                            phase = connectionState.phase,
+                            modifier = Modifier.fillMaxSize()
+                        )
                         CyberGlobe(
                             phase = connectionState.phase,
                             batterySaver = batterySaver,
+                            selectedServer = connectionState.activeServer ?: selectedServer,
                             modifier = Modifier.fillMaxSize()
                         )
                         ConnectOrb(
