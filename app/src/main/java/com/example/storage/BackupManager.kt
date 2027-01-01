@@ -2,7 +2,7 @@ package com.example.storage
 
 import androidx.room.withTransaction
 import com.example.security.LogRedactor
-import com.example.security.SecureStorage
+import com.example.security.SecureStoragePort
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -12,7 +12,7 @@ import org.json.JSONObject
  */
 class BackupManager(
     private val db: YaldaDatabase,
-    private val secureStorage: SecureStorage
+    private val secureStorage: SecureStoragePort
 ) {
 
     data class RestoreResult(

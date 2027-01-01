@@ -20,7 +20,7 @@ class SecureStorageUnavailableException(message: String, cause: Throwable? = nul
  * New writes fail closed when Android Keystore is unavailable; legacy reversible values remain
  * readable only so repositories can migrate them to encryption before use.
  */
-class SecureStorage(context: Context) {
+class SecureStorage(context: Context) : SecureStoragePort {
 
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     private val keyAlias = "yalda_vpn_master_aes_key_v2"
@@ -39,7 +39,7 @@ class SecureStorage(context: Context) {
         }
     }
 
-    fun encrypt(plaintext: String): String {
+    override fun encrypt(plaintext: String): String {
         if (plaintext.isEmpty()) return ""
         try {
             val key = getOrCreateKey()
@@ -60,7 +60,7 @@ class SecureStorage(context: Context) {
         }
     }
 
-    fun decrypt(stored: String): String {
+    override fun decrypt(stored: String): String {
         if (stored.isEmpty()) return ""
         return when {
             stored.startsWith(PREFIX_ENC) -> {
@@ -94,7 +94,7 @@ class SecureStorage(context: Context) {
         prefs.edit { remove(key) }
     }
 
-    fun isEncryptedValue(stored: String): Boolean = stored.startsWith(PREFIX_ENC)
+    override fun isEncryptedValue(stored: String): Boolean = stored.startsWith(PREFIX_ENC)
 
     private fun getOrCreateKey(): SecretKey {
         val ks = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
