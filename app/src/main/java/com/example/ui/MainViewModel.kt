@@ -311,8 +311,11 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
     fun deleteServer(server: ServerEntity) {
         viewModelScope.launch {
             val active = connectionState.value.activeServer
-            if (connectionState.value.phase == ConnectionPhase.CONNECTED && active?.id == server.id) {
-                postMessage("برای حذف سرور فعال، ابتدا اتصال را قطع کنید.")
+            val phase = connectionState.value.phase
+            if (phase in setOf(ConnectionPhase.CONNECTED, ConnectionPhase.CONNECTING, ConnectionPhase.RECOVERING) &&
+                active?.id == server.id
+            ) {
+                postMessage("برای حذف سرور در حال استفاده، ابتدا اتصال را قطع کنید.")
                 return@launch
             }
             container.configRepository.deleteServer(server.id)
