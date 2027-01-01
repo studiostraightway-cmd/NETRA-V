@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import com.example.configuration.ConfigNormalizer
 import com.example.storage.ServerEntity
 import java.util.Locale
 
@@ -84,9 +85,14 @@ object ServerMapLocationResolver {
         val city = cities.firstOrNull { hint -> hint.aliases.any { alias -> label.contains(alias) } }
         if (city != null) return ServerGeoPoint(city.lat, city.lon, city.label, isCityLevel = true)
 
-        val center = countryCenters[server.countryCode.uppercase(Locale.ROOT)] ?: return null
-        val labelCountry = server.countryName.takeIf { it.isNotBlank() && !it.equals("Unknown", true) }
-            ?: server.countryCode
+        val storedCode = server.countryCode.uppercase(Locale.ROOT)
+        val inferred = if (storedCode.isBlank() || storedCode == "UN") {
+            ConfigNormalizer.inferCountry(server.name)
+        } else storedCode to server.countryName
+        val code = inferred.first
+        val center = countryCenters[code] ?: return null
+        val labelCountry = inferred.second.takeIf { it.isNotBlank() && !it.equals("Unknown", true) }
+            ?: code
         return ServerGeoPoint(center.first, center.second, labelCountry, isCityLevel = false)
     }
 }
