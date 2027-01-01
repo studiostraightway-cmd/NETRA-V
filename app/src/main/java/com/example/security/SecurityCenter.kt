@@ -90,51 +90,53 @@ class SecurityCenter(
             )
         )
 
-        // 3. DNS protection & DoH validation
-        val dnsIsSecure = settings.dnsPrimary.startsWith("https://", ignoreCase = true)
+        // 3. DNS configuration status — this local audit does not claim an external DNS-leak test.
+        val tunnelDnsConfigured = settings.dnsProtectionEnabled &&
+            vpnState.isRunning && vpnState.engineConnected && !vpnState.killSwitchHoldMode &&
+            !vpnState.dnsServer.isNullOrBlank()
         items.add(
             SecurityCheckItem(
                 id = "dns_leak",
-                titleEn = "DNS Leak Protection",
-                titleFa = "محافظت در برابر نشت DNS",
+                titleEn = "Tunnel DNS Configuration",
+                titleFa = "پیکربندی DNS تونل",
                 level = when {
                     !settings.dnsProtectionEnabled -> CheckLevel.FAIL
-                    vpnState.isRunning && dnsIsSecure -> CheckLevel.PASS
-                    dnsIsSecure -> CheckLevel.WARN
-                    else -> CheckLevel.WARN
+                    tunnelDnsConfigured -> CheckLevel.WARN
+                    else -> CheckLevel.INFO
                 },
-                summaryEn = if (vpnState.isRunning && settings.dnsProtectionEnabled) {
-                    "TUN forces DNS ${vpnState.dnsServer ?: "1.1.1.1"}. Verify external resolver with Diagnostics."
+                summaryEn = if (tunnelDnsConfigured) {
+                    "Tunnel DNS endpoint ${vpnState.dnsServer} is configured. External resolver behavior has not been independently verified; this is not a DNS-leak verdict."
                 } else if (settings.dnsProtectionEnabled) {
-                    "DoH configured (${settings.dnsPrimary}), but requires an active tunnel to prevent ISP DNS queries."
+                    "DNS protection is enabled in settings, but an active Concord tunnel DNS path is not confirmed."
                 } else {
                     "DNS protection is turned off."
                 },
-                summaryFa = if (vpnState.isRunning && settings.dnsProtectionEnabled) {
-                    "تونل DNS ${vpnState.dnsServer ?: "1.1.1.1"} را اجبار می‌کند. تست تشخیصی را اجرا کنید."
+                summaryFa = if (tunnelDnsConfigured) {
+                    "نشانی DNS تونل (${vpnState.dnsServer}) تنظیم شده است؛ رفتار DNS خارجی هنوز مستقلاً بررسی نشده و این نتیجه، آزمون نشت DNS نیست."
                 } else if (settings.dnsProtectionEnabled) {
-                    "DoH تنظیم شده است اما تا فعال‌سازی تونل، درخواست‌ها ممکن است مستقیم ارسال شوند."
+                    "محافظت DNS در تنظیمات فعال است، اما مسیر DNS تونل فعال و تأییدشده نیست."
                 } else {
                     "محافظت DNS غیرفعال است."
                 }
             )
         )
 
-        // 4. Local IPv4 / IPv6 interface exposure check
+        // 4. Local interface observation only; external IPv6 egress/leak is not measured here.
         val (hasGlobalV4, hasGlobalV6) = detectLocalGlobalAddresses()
+        val ipv6RouteConfigured = vpnState.isRunning && vpnState.engineConnected && vpnState.ipv6Routed
         items.add(
             SecurityCheckItem(
                 id = "ipv6_exposure",
-                titleEn = "IPv4 / IPv6 Exposure",
-                titleFa = "وضعیت IPv4 و IPv6",
+                titleEn = "IPv4 / IPv6 Route Configuration",
+                titleFa = "پیکربندی مسیر IPv4 و IPv6",
                 level = when {
-                    hasGlobalV6 && settings.ipv6Policy == "ALLOW" -> CheckLevel.FAIL
-                    hasGlobalV6 && !vpnState.isRunning && settings.ipv6Policy == "BLOCK" -> CheckLevel.WARN
-                    vpnState.isRunning && vpnState.ipv6Routed -> CheckLevel.PASS
+                    settings.ipv6Policy.equals("ALLOW", true) && hasGlobalV6 -> CheckLevel.WARN
+                    ipv6RouteConfigured -> CheckLevel.WARN
+                    hasGlobalV6 -> CheckLevel.WARN
                     else -> CheckLevel.INFO
                 },
-                summaryEn = "Global IPv4=${if (hasGlobalV4) "present" else "none"}, Global IPv6=${if (hasGlobalV6) "present" else "none"}, Policy=${settings.ipv6Policy}.",
-                summaryFa = "IPv4 عمومی=${if (hasGlobalV4) "موجود" else "ندارد"}، IPv6 عمومی=${if (hasGlobalV6) "موجود" else "ندارد"}، سیاست=${settings.ipv6Policy}."
+                summaryEn = "Local interfaces: IPv4=${if (hasGlobalV4) "global address present" else "no global address"}, IPv6=${if (hasGlobalV6) "global address present" else "no global address"}. Policy=${settings.ipv6Policy}; external IPv6 egress has not been tested.",
+                summaryFa = "رابط‌های محلی: IPv4=${if (hasGlobalV4) "نشانی عمومی دارد" else "بدون نشانی عمومی"}، IPv6=${if (hasGlobalV6) "نشانی عمومی دارد" else "بدون نشانی عمومی"}. سیاست=${settings.ipv6Policy}؛ خروجی واقعی IPv6 هنوز آزمایش نشده است."
             )
         )
 
