@@ -1,6 +1,7 @@
 package com.example.network
 
 import android.content.Context
+import android.net.VpnService
 import android.os.Build
 import com.example.configuration.ClashRuntimeConfigBuilder
 import com.example.configuration.ConfigRepository
@@ -76,19 +77,97 @@ class ConnectionManager(
     private val _state = MutableStateFlow(ConnectionUiState())
     val state: StateFlow<ConnectionUiState> = _state.asStateFlow()
 
-    fun startNetworkObserver(settingsProvider: () -> AppSettingsEntity) {
+    fun startNetworkObserver(settingsProvider: suspend () -> AppSettingsEntity) {
         networkMonitor.start { prev, curr ->
-            val settings = settingsProvider()
-            lastSettings = settings
-            val currentPhase = _state.value.phase
-            if (!settings.autoReconnect) return@start
-            if (currentPhase == ConnectionPhase.CONNECTED && !curr.isConnected) {
-                triggerRecovery("Network lost (${prev.transport} -> NONE)", settings)
-            } else if (currentPhase == ConnectionPhase.RECOVERING && curr.isConnected) {
-                triggerRecovery("Network restored (${curr.transport}) — re-establishing tunnel", settings)
-            } else if (currentPhase == ConnectionPhase.CONNECTED && prev.transport != curr.transport && curr.isConnected) {
-                triggerRecovery("Network switched (${prev.transport} -> ${curr.transport})", settings)
+            scope.launch {
+                val settings = settingsProvider()
+                lastSettings = settings
+                val currentPhase = _state.value.phase
+
+                // Windscribe-like Auto-Secure: connect on a newly available, validated
+                // internet path only after Android VPN permission has already been granted.
+                if (
+                    !prev.hasValidatedInternet &&
+                    AutoConnectPolicy.shouldStart(
+                        autoConnectEnabled = settings.autoConnect,
+                        phase = currentPhase,
+                        hasValidatedInternet = curr.hasValidatedInternet
+                    )
+                ) {
+                    if (VpnService.prepare(context) == null) {
+                        connect(requestedServer = null, settings = settings)
+                    } else {
+                        _state.value = _state.value.copy(
+                            statusMessage = if (settings.languageCode.equals("fa", true)) {
+                                "برای اتصال خودکار، ابتدا یک بار اتصال دستی را تأیید کنید."
+                            } else {
+                                "Approve Android VPN permission once with a manual connection to enable Auto Connect."
+                            }
+                        )
+                    }
+                    return@launch
+                }
+
+                if (!settings.autoReconnect) return@launch
+                if (currentPhase == ConnectionPhase.CONNECTED && !curr.isConnected) {
+                    triggerRecovery("Network lost (${prev.transport} -> NONE)", settings)
+                } else if (currentPhase == ConnectionPhase.RECOVERING && curr.isConnected) {
+                    triggerRecovery("Network restored (${curr.transport}) — re-establishing tunnel", settings)
+                } else if (currentPhase == ConnectionPhase.CONNECTED && prev.transport != curr.transport && curr.isConnected) {
+                    triggerRecovery("Network switched (${prev.transport} -> ${curr.transport})", settings)
+                }
             }
+        }
+
+        // Apply Auto Connect when the app starts with a validated internet connection,
+        // provided the one-time Android VPN approval has already been granted.
+        scope.launch {
+            val initialSettings = settingsProvider()
+            val initialNetwork = networkMonitor.readCurrentSnapshot()
+            if (AutoConnectPolicy.shouldStart(
+                    autoConnectEnabled = initialSettings.autoConnect,
+                    phase = _state.value.phase,
+                    hasValidatedInternet = initialNetwork.hasValidatedInternet
+                )
+            ) {
+                if (VpnService.prepare(context) == null) {
+                    connect(requestedServer = null, settings = initialSettings)
+                } else {
+                    _state.value = _state.value.copy(
+                        statusMessage = if (initialSettings.languageCode.equals("fa", true)) {
+                            "برای اتصال خودکار، ابتدا یک بار اتصال دستی را تأیید کنید."
+                        } else {
+                            "Approve Android VPN permission once with a manual connection to enable Auto Connect."
+                        }
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * Called when the user enables Auto Connect while already online.
+     * Only starts after Android's VPN permission was granted previously.
+     */
+    fun onAutoConnectEnabled(settings: AppSettingsEntity) {
+        val network = networkMonitor.readCurrentSnapshot()
+        if (!AutoConnectPolicy.shouldStart(
+                autoConnectEnabled = settings.autoConnect,
+                phase = _state.value.phase,
+                hasValidatedInternet = network.hasValidatedInternet
+            )
+        ) return
+
+        if (VpnService.prepare(context) == null) {
+            scope.launch { connect(requestedServer = null, settings = settings) }
+        } else {
+            _state.value = _state.value.copy(
+                statusMessage = if (settings.languageCode.equals("fa", true)) {
+                    "برای اتصال خودکار، ابتدا یک بار اتصال دستی را تأیید کنید."
+                } else {
+                    "Approve Android VPN permission once with a manual connection to enable Auto Connect."
+                }
+            )
         }
     }
 
@@ -112,10 +191,10 @@ class ConnectionManager(
         val chosen = if (requestedServer != null) {
             requestedServer
         } else if (settings.smartSelection) {
-            SmartSelector.selectBest(
+            BestLocationAdvisor.recommend(
                 servers = allServers,
-                weights = SmartSelector.Weights.fromSettings(settings),
-                currentServerId = settings.selectedServerId
+                settings = settings,
+                network = networkMonitor.readCurrentSnapshot()
             )?.server ?: allServers
                 .asSequence()
                 .filter { it.isValid && it.healthStatus != "UNREACHABLE" && it.cooldownUntil <= System.currentTimeMillis() }
