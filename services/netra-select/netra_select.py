@@ -187,6 +187,21 @@ def _sample_evenly(items: list[Candidate], limit: int) -> list[Candidate]:
     step = len(items) / float(limit)
     return [items[min(len(items)-1, int((i+0.5)*step))] for i in range(limit)]
 
+def _balance_candidates_by_source(items: list[Candidate], limit: int) -> tuple[list[Candidate], int]:
+    """Give each upstream source a fair quota before applying the global candidate cap."""
+    if limit <= 0 or not items:
+        return [], 0
+    buckets: dict[str, list[Candidate]] = {}
+    for candidate in items:
+        buckets.setdefault(candidate.source_url, []).append(candidate)
+    if not buckets:
+        return [], 0
+    per_source_limit = max(1, (limit + len(buckets) - 1) // len(buckets))
+    balanced: list[Candidate] = []
+    for bucket in buckets.values():
+        balanced.extend(_sample_evenly(bucket, per_source_limit))
+    return balanced[:limit], per_source_limit
+
 def _probe_tcp(candidate: Candidate, timeout: float = 1.5):
     dns_start = time.perf_counter()
     try:
@@ -259,13 +274,13 @@ def _render_yaml(candidates: list[Candidate]) -> str:
                           default_flow_style=False, width=120)
 
 def build_selection(candidates: list[Candidate]):
+    # A single oversized feed must not consume the global cap and starve later sources.
+    balanced_candidates, per_source_limit = _balance_candidates_by_source(candidates, MAX_TOTAL_CANDIDATES)
     deduped, seen = [], set()
-    for candidate in candidates:
+    for candidate in balanced_candidates:
         if candidate.fingerprint not in seen:
             seen.add(candidate.fingerprint)
             deduped.append(candidate)
-        if len(deduped) >= MAX_TOTAL_CANDIDATES:
-            break
     tcp = [c for c in deduped if c.tcp_testable]
     udp = [c for c in deduped if not c.tcp_testable]
 
@@ -284,12 +299,10 @@ def build_selection(candidates: list[Candidate]):
     confirmed.sort(key=lambda pair:pair[1]["score"], reverse=True)
 
     selected = {"yaml":[],"uri":[]}
-    average_scores = []
     for feed_format in ("yaml","uri"):
         ranked = [(c,m) for c,m in confirmed if c.feed_format == feed_format]
         top = ranked[:max(0,MAX_PER_FORMAT-UNVERIFIED_UDP_RESERVE)]
         selected[feed_format].extend(c for c,_ in top)
-        average_scores.extend(m["score"] for _,m in top)
         reserves = [c for c in udp if c.feed_format == feed_format]
         selected[feed_format].extend(_sample_evenly(reserves,
             min(UNVERIFIED_UDP_RESERVE, MAX_PER_FORMAT-len(selected[feed_format]))))
@@ -297,10 +310,17 @@ def build_selection(candidates: list[Candidate]):
     total = sum(len(v) for v in selected.values())
     if total < 3 or len(confirmed) < 3:
         raise RuntimeError(f"Only {total} configs passed ({len(confirmed)} TCP confirmations). Existing published feed was not replaced.")
+    selected_by_source: dict[str, int] = {}
+    for group in selected.values():
+        for candidate in group:
+            selected_by_source[candidate.source_name] = selected_by_source.get(candidate.source_name, 0) + 1
+
     summary = {
         "brand":"NETRA Select",
         "generated_at":datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00","Z"),
+        "candidate_count_before_sampling":len(candidates),
         "candidate_count":len(deduped),
+        "per_source_candidate_limit":per_source_limit,
         "tcp_candidates_sampled":min(len(tcp),INITIAL_SCAN_LIMIT),
         "tcp_reachable_first_pass":len(reachable),
         "tcp_confirmed":len(confirmed),
@@ -308,7 +328,7 @@ def build_selection(candidates: list[Candidate]):
         "selected_uri":len(selected["uri"]),
         "selected_total":total,
         "udp_quic_unverified":sum(1 for v in selected.values() for c in v if not c.tcp_testable),
-        "average_runner_score":round(mean(average_scores),1) if average_scores else None,
+        "selected_by_source":selected_by_source,
         "score_location":"GitHub Actions runner; preliminary filter only",
         "sources_used":[],
         "sources_failed":[],
@@ -334,6 +354,8 @@ def run(output_dir: Path):
     if not candidates:
         raise RuntimeError("No public configs could be parsed; the previous deployment remains untouched.")
     selected, summary = build_selection(candidates)
+    for source in used:
+        source["selected"] = summary["selected_by_source"].get(source["name"], 0)
     summary["sources_used"], summary["sources_failed"] = used, failed
 
     feeds = output_dir/"feeds"
