@@ -377,10 +377,9 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     private fun supportsTcpPreflight(server: ServerEntity): Boolean {
-        val protocol = server.protocol.uppercase()
-        val network = server.network.lowercase()
-        return protocol !in setOf("HYSTERIA2", "TUIC", "WIREGUARD") &&
-            !network.contains("udp") && !network.contains("quic")
+        // Use the selector's protocol/transport classifier so Hysteria, MASQUE,
+        // ShadowQUIC and future UDP-first families are not mis-tested as TCP.
+        return !SmartSelector.isUdpFirst(server)
     }
 
     private suspend fun applyProbeResults(

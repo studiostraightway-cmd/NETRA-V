@@ -165,6 +165,11 @@ fun ServersScreen(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+            Text(
+                text = strings.smartPickDescription,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
 
             Spacer(Modifier.height(12.dp))
 
@@ -173,26 +178,26 @@ fun ServersScreen(
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Button(
+                    onClick = onSmartPick,
+                    enabled = !isProbing && servers.isNotEmpty(),
+                    modifier = Modifier
+                        .weight(1.15f)
+                        .testTag("smart_pick_button")
+                ) {
+                    Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.size(6.dp))
+                    Text(if (isProbing) strings.bestLocationScanning else strings.smartPick, maxLines = 1)
+                }
+                OutlinedButton(
                     onClick = onProbeAll,
                     enabled = !isProbing && servers.isNotEmpty(),
                     modifier = Modifier
-                        .weight(1f)
+                        .weight(0.85f)
                         .testTag("probe_all_button")
                 ) {
                     Icon(Icons.Rounded.NetworkCheck, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.size(6.dp))
                     Text(if (isProbing) strings.probing else strings.probeAll, maxLines = 1)
-                }
-                OutlinedButton(
-                    onClick = onSmartPick,
-                    enabled = servers.isNotEmpty(),
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("smart_pick_button")
-                ) {
-                    Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.size(6.dp))
-                    Text(strings.smartPick, maxLines = 1)
                 }
             }
 

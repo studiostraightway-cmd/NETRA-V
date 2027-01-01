@@ -632,10 +632,10 @@ private fun BestLocationCard(
         TransportType.OTHER -> if (strings.isRtl) "شبکه دیگر" else "Other network"
         TransportType.NONE -> if (strings.isRtl) "بدون شبکه" else "No network"
     }
-    val networkHint = if (network.transport == TransportType.CELLULAR || network.isMetered) {
-        strings.bestLocationMobileHint
-    } else {
-        strings.bestLocationWifiHint
+    val networkHint = when {
+        !network.hasValidatedInternet -> strings.bestLocationUnvalidatedHint
+        network.transport == TransportType.CELLULAR || network.isMetered -> strings.bestLocationMobileHint
+        else -> strings.bestLocationWifiHint
     }
 
     Surface(
@@ -807,7 +807,7 @@ private fun BestLocationCard(
             ) {
                 Button(
                     onClick = onFindBest,
-                    enabled = !isProbing && network.hasValidatedInternet,
+                    enabled = !isProbing && network.transport != TransportType.NONE,
                     modifier = Modifier.weight(1f).testTag("dashboard_find_best_location")
                 ) {
                     Text(if (isProbing) strings.bestLocationScanning else strings.bestLocationRefresh, maxLines = 1)
