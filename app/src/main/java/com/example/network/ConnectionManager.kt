@@ -16,6 +16,7 @@ import com.example.storage.AppSettingsEntity
 import com.example.storage.ConnectionHistoryEntity
 import com.example.storage.HistoryRepository
 import com.example.storage.ServerEntity
+import com.example.storage.SettingsRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -60,6 +61,7 @@ class ConnectionManager(
     private val coreManager: CoreManager,
     private val configRepository: ConfigRepository,
     private val historyRepository: HistoryRepository,
+    private val settingsRepository: SettingsRepository,
     private val networkMonitor: NetworkMonitor,
     private val scope: CoroutineScope
 ) {
@@ -387,6 +389,9 @@ class ConnectionManager(
             }
 
             configRepository.markLastSuccessful(chosen.id)
+            // Persist successful automatic failover so the next launch/reconnect does not
+            // keep pointing at the previously failed manually selected node.
+            settingsRepository.update { it.copy(selectedServerId = chosen.id) }
             configRepository.updateServerHealth(chosen.copy(consecutiveFailures = 0, cooldownUntil = 0L))
             _state.value = ConnectionUiState(
                 phase = ConnectionPhase.CONNECTED,
