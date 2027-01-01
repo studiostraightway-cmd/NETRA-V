@@ -77,7 +77,7 @@ class YaldaRobolectricTest {
 
     @Test
     fun backupManager_exportsAndRestoresAtomicallyWithoutSecrets() = runBlocking {
-        val bm = BackupManager(db)
+        val bm = BackupManager(db, SecureStorage(context))
         db.appSettingsDao().upsert(AppSettingsEntity(languageCode = "en", themeMode = "LIGHT", weightLatency = 40f))
         val json = bm.exportBackupJson(includeSecrets = false)
         assertTrue(json.contains("NETRAVPN"))
@@ -167,7 +167,7 @@ class YaldaRobolectricTest {
 
     @Test
     fun backupManager_persistsProxyPorts() = runBlocking {
-        val bm = BackupManager(db)
+        val bm = BackupManager(db, SecureStorage(context))
         db.appSettingsDao().upsert(AppSettingsEntity(socksPort = 1089, httpPort = 8089))
         val json = bm.exportBackupJson(includeSecrets = false)
         db.appSettingsDao().upsert(AppSettingsEntity(socksPort = 1080, httpPort = 8080))
