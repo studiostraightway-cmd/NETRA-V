@@ -100,7 +100,9 @@ object ClashRuntimeConfigBuilder {
                     query["sid"]?.takeIf { it.isNotBlank() }?.let { reality.put("short-id", it) }
                     result.put("reality-opts", reality)
                 }
-                if (applyTransport(result, query["type"] ?: query["net"] ?: "tcp",
+                val network = (query["type"] ?: query["net"] ?: "tcp").lowercase()
+                if (security == "reality" && network !in setOf("tcp", "raw", "grpc")) return null
+                if (applyTransport(result, network,
                         (query["servicename"] ?: query["path"]).orEmpty(), query["host"].orEmpty()) != null) return null
                 result
             }
@@ -264,11 +266,13 @@ object ClashRuntimeConfigBuilder {
             result.put("tls", true)
         }
 
+        val realityEnabled = tls?.optJSONObject("reality")?.optBoolean("enabled", false) == true
         val transport = source.optJSONObject("transport")
         if (transport != null) {
-            val network = transport.optString("type").ifBlank { "tcp" }
-            when (network.lowercase()) {
-                "tcp" -> Unit
+            val network = transport.optString("type").ifBlank { "tcp" }.lowercase()
+            if (type == "vless" && realityEnabled && network !in setOf("tcp", "raw", "grpc")) return null
+            when (network) {
+                "tcp", "raw" -> Unit
                 "ws" -> {
                     val options = JSONObject().put("path", transport.optString("path", "/"))
                     val headers = transport.optJSONObject("headers")
@@ -362,6 +366,17 @@ object ClashRuntimeConfigBuilder {
         val keys = lines.mapNotNull(::rootKey).toSet()
         if (!keys.containsAll(setOf("name", "type", "server", "port"))) {
             return Result.Failure("Clash YAML proxy record must contain name, type, server and port at its root.")
+        }
+        val proxyType = lines.firstOrNull { rootKey(it) == "type" }
+            ?.substringAfter(':')?.trim()?.trim('"', '\'')?.lowercase().orEmpty()
+        val proxyNetwork = lines.firstOrNull { rootKey(it) == "network" }
+            ?.substringAfter(':')?.trim()?.trim('"', '\'')?.lowercase().orEmpty().ifBlank { "tcp" }
+        val yamlReality = lines.any {
+            val normalized = it.trim().lowercase()
+            normalized.startsWith("reality-opts:") || normalized == "reality:"
+        }
+        if (proxyType == "vless" && yamlReality && proxyNetwork !in setOf("tcp", "raw", "grpc")) {
+            return Result.Failure("VLESS REALITY supports only RAW/TCP or gRPC in this runtime; WebSocket and other transports are rejected.")
         }
         val secondEntry = lines.drop(first + 1).any { line ->
             line.trimStart().startsWith("-") && line.indexOfFirst { !it.isWhitespace() }.coerceAtLeast(0) == entryIndent

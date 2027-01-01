@@ -205,4 +205,58 @@ class ClashRuntimeConfigBuilderTest {
         assertEquals("h3", proxy.getJSONArray("alpn").getString(0))
     }
 
+    @Test
+    fun rejectsVlessRealityOverWebSocketUri() {
+        val uri = "vless://123e4567-e89b-12d3-a456-426614174000@node.example:443" +
+            "?encryption=none&security=reality&sni=cdn.example&fp=chrome&pbk=public-key&type=ws&path=%2Fedge"
+        val result = build(uri)
+        assertFalse(result is ClashRuntimeConfigBuilder.Result.Success)
+        assertNotNull((result as ClashRuntimeConfigBuilder.Result.Failure).reason)
+    }
+
+    @Test
+    fun rejectsSingBoxVlessRealityOverWebSocket() {
+        val raw = """
+            {
+              "type": "vless",
+              "server": "edge.example",
+              "server_port": 443,
+              "uuid": "123e4567-e89b-12d3-a456-426614174000",
+              "tls": {
+                "enabled": true,
+                "server_name": "cdn.example",
+                "reality": {
+                  "enabled": true,
+                  "public_key": "reality-public-key"
+                }
+              },
+              "transport": {
+                "type": "ws",
+                "path": "/edge"
+              }
+            }
+        """.trimIndent()
+        val result = build(raw)
+        assertFalse(result is ClashRuntimeConfigBuilder.Result.Success)
+        assertNotNull((result as ClashRuntimeConfigBuilder.Result.Failure).reason)
+    }
+
+    @Test
+    fun rejectsClashYamlVlessRealityOverWebSocket() {
+        val raw = "- name: Original node\n" +
+            "  type: vless\n" +
+            "  server: edge.example\n" +
+            "  port: 443\n" +
+            "  uuid: 123e4567-e89b-12d3-a456-426614174000\n" +
+            "  tls: true\n" +
+            "  network: ws\n" +
+            "  reality-opts:\n" +
+            "    public-key: reality-public-key\n" +
+            "  ws-opts:\n" +
+            "    path: /edge"
+        val result = build(raw)
+        assertFalse(result is ClashRuntimeConfigBuilder.Result.Success)
+        assertNotNull((result as ClashRuntimeConfigBuilder.Result.Failure).reason)
+    }
+
 }

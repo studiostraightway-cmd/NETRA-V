@@ -318,8 +318,8 @@ fun SettingsScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Text(
-                    text = if (strings.isRtl) "روش‌های موجود در موتور برنامه، در صورت وجود کانفیگ سازگار: VLESS+REALITY، TLS با WebSocket یا gRPC، Trojan TLS، Shadowsocks و مسیرهای UDP/QUIC مانند Hysteria2 و TUIC. هیچ‌کدام روی همهٔ اپراتورها تضمین‌شده نیستند."
-                    else "Supported config families when supplied by the source: VLESS+REALITY, TLS over WebSocket or gRPC, Trojan TLS, Shadowsocks, and UDP/QUIC options such as Hysteria2 and TUIC. None is guaranteed to work on every carrier.",
+                    text = if (strings.isRtl) "ترکیب‌های سازگار در موتور فعلی: VLESS+REALITY با TCP/RAW یا gRPC؛ VLESS با TLS روی WebSocket/gRPC؛ Trojan TLS؛ Shadowsocks؛ و Hysteria2/TUIC روی UDP/QUIC. هیچ‌کدام روی همهٔ اپراتورها تضمین‌شده نیستند."
+                    else "Current compatible combinations: VLESS+REALITY over TCP/RAW or gRPC; VLESS with TLS over WebSocket/gRPC; Trojan TLS; Shadowsocks; and Hysteria2/TUIC over UDP/QUIC. None is guaranteed to work on every carrier.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
