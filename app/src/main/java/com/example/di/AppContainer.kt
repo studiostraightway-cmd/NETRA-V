@@ -60,5 +60,5 @@ class AppContainer(context: Context) {
     )
 
     val securityCenter = SecurityCenter(appContext, secureStorage, coreManager)
-    val diagnosticEngine = DiagnosticEngine(networkMonitor, coreManager, diagnosticsRepository)
+    val diagnosticEngine = DiagnosticEngine(networkMonitor, coreManager, diagnosticsRepository, publicIpChecker)
 }
