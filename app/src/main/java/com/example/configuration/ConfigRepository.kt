@@ -231,22 +231,42 @@ class ConfigRepository(
         val retainedNodes = selected.map { it.node }
         if (nodeSelector != null && retainedNodes.isEmpty()) {
             val reason = selection?.warning ?: "No candidate passed the network preflight; the previous active node list was preserved."
-            db.sourceDao().update(
-                source.copy(
-                    lastUpdatedAt = now,
-                    lastStatus = "WARNING",
-                    lastError = LogRedactor.redact(reason).take(240),
-                    detectedFormat = report.detectedFormat.name,
-                    extractedCount = report.extractedNodes.size,
-                    duplicateCount = report.duplicateCount,
-                    invalidCount = report.invalidEntries.size,
-                    incompleteCount = report.incompleteCount,
-                    lastContentHash = report.contentHash
+            val failedContentBytes = rawContent.toByteArray(Charsets.UTF_8).size
+            val failedVersion = (db.configurationDao().getMaxVersion(sourceId) ?: 0) + 1
+            val encryptedFailedContent = secureStorage.encrypt(rawContent)
+            db.withTransaction {
+                // Keep the failed refresh for inspection/rollback, but do NOT deactivate the
+                // last working revision or replace its active server list.
+                db.configurationDao().insert(
+                    ConfigurationEntity(
+                        sourceId = sourceId,
+                        version = failedVersion,
+                        format = report.detectedFormat.name,
+                        encryptedContent = encryptedFailedContent,
+                        contentHash = report.contentHash,
+                        byteSize = failedContentBytes,
+                        isActive = false,
+                        summary = "Not activated: no candidate passed endpoint preflight; previous active nodes preserved.",
+                        createdAt = now
+                    )
                 )
-            )
+                db.sourceDao().update(
+                    source.copy(
+                        lastUpdatedAt = now,
+                        lastStatus = "WARNING",
+                        lastError = LogRedactor.redact(reason).take(240),
+                        detectedFormat = report.detectedFormat.name,
+                        extractedCount = report.extractedNodes.size,
+                        duplicateCount = report.duplicateCount,
+                        invalidCount = report.invalidEntries.size,
+                        incompleteCount = report.incompleteCount,
+                        lastContentHash = report.contentHash
+                    )
+                )
+            }
             return report.copy(
                 validNodes = emptyList(),
-                selectionSummary = selection?.summary ?: reason,
+                selectionSummary = (selection?.summary ?: reason) + " • Stored as an inactive encrypted revision; previous active nodes preserved.",
                 activeNodeCount = existingBeforeSelection.size
             )
         }

@@ -40,7 +40,7 @@ class FastNodeSelector(
         val tcpNodes = unique.filterNot(::usesUdpTransport)
 
         if (tcpNodes.isEmpty()) {
-            val reserve = udpNodes.take(cap).map { udpFallback(it) }
+            val reserve = diverseShortlist(udpNodes, cap).map { udpFallback(it) }
             val warning = if (reserve.isEmpty()) {
                 "No supported node could be tested or retained; the previous active list was preserved."
             } else {
@@ -70,7 +70,7 @@ class FastNodeSelector(
         )
 
         if (quickReachable.isEmpty()) {
-            val reserve = udpNodes.take(cap).map { udpFallback(it) }
+            val reserve = diverseShortlist(udpNodes, cap).map { udpFallback(it) }
             val warning = if (reserve.isNotEmpty()) {
                 "No TCP endpoint passed the quick check. UDP/QUIC nodes were kept as unverified alternatives; the previous working list should not be treated as broken."
             } else {
@@ -101,7 +101,7 @@ class FastNodeSelector(
             )
 
         if (rankedTcp.isEmpty()) {
-            val reserve = udpNodes.take(cap).map { udpFallback(it) }
+            val reserve = diverseShortlist(udpNodes, cap).map { udpFallback(it) }
             val warning = if (reserve.isNotEmpty()) {
                 "TCP endpoints failed the confirmation pass. UDP/QUIC alternatives are retained but not labeled verified."
             } else {
@@ -114,7 +114,8 @@ class FastNodeSelector(
             )
         }
 
-        val udpReserve = udpNodes.take(if (rankedTcp.size >= cap) minOf(5, cap / 6) else minOf(5, cap - rankedTcp.size))
+        val udpReserveCount = if (rankedTcp.size >= cap) minOf(5, cap / 6) else minOf(5, cap - rankedTcp.size)
+        val udpReserve = diverseShortlist(udpNodes, udpReserveCount)
         val tcpLimit = (cap - udpReserve.size).coerceAtLeast(0)
         val selected = rankedTcp.take(tcpLimit) + udpReserve.map { udpFallback(it) }
         val udpNote = if (udpReserve.isNotEmpty()) {
