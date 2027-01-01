@@ -3,6 +3,7 @@ package com.example.ui.theme
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
@@ -42,19 +43,19 @@ private val MidnightDarkScheme = darkColorScheme(
     onTertiary = Color(0xFF06291F),
     tertiaryContainer = Color(0xFF124B39),
     onTertiaryContainer = Color(0xFFD5FBEA),
-    background = Color(0xFF070B18),
-    onBackground = Color(0xFFF6F7FC),
-    surface = Color(0xFF101729),
-    onSurface = Color(0xFFF4F6FC),
-    surfaceVariant = Color(0xFF202C43),
-    onSurfaceVariant = Color(0xFFC4CEE0),
-    surfaceContainerLowest = Color(0xFF070B18),
-    surfaceContainerLow = Color(0xFF101729),
-    surfaceContainer = Color(0xFF172238),
-    surfaceContainerHigh = Color(0xFF202C43),
-    surfaceContainerHighest = Color(0xFF293650),
-    outline = Color(0xFF7F8DA8),
-    outlineVariant = Color(0xFF485873),
+    background = Color(0xFF0B1220),
+    onBackground = Color(0xFFF7FAFF),
+    surface = Color(0xFF121D31),
+    onSurface = Color(0xFFF4F7FC),
+    surfaceVariant = Color(0xFF22324B),
+    onSurfaceVariant = Color(0xFFD1DBEA),
+    surfaceContainerLowest = Color(0xFF0B1220),
+    surfaceContainerLow = Color(0xFF121D31),
+    surfaceContainer = Color(0xFF1A2940),
+    surfaceContainerHigh = Color(0xFF243650),
+    surfaceContainerHighest = Color(0xFF2D405C),
+    outline = Color(0xFF91A2BB),
+    outlineVariant = Color(0xFF596F8E),
     error = Color(0xFFFF8B9C),
     onError = Color(0xFF3B0712),
     errorContainer = Color(0xFF5A1725),
@@ -226,7 +227,10 @@ fun YaldaVpnTheme(
     }
     val direction = if (isRtl) LayoutDirection.Rtl else LayoutDirection.Ltr
 
-    CompositionLocalProvider(LocalLayoutDirection provides direction) {
+    CompositionLocalProvider(
+        LocalLayoutDirection provides direction,
+        LocalContentColor provides scheme.onBackground
+    ) {
         MaterialTheme(
             colorScheme = scheme,
             typography = YaldaTypography,

@@ -112,10 +112,10 @@ class ConnectionManager(
         val chosen = if (requestedServer != null) {
             requestedServer
         } else if (settings.smartSelection) {
-            SmartSelector.selectBest(
+            BestLocationAdvisor.recommend(
                 servers = allServers,
-                weights = SmartSelector.Weights.fromSettings(settings),
-                currentServerId = settings.selectedServerId
+                settings = settings,
+                network = networkMonitor.readCurrentSnapshot()
             )?.server ?: allServers
                 .asSequence()
                 .filter { it.isValid && it.healthStatus != "UNREACHABLE" && it.cooldownUntil <= System.currentTimeMillis() }

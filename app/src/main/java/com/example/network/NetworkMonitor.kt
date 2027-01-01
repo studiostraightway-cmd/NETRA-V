@@ -18,7 +18,8 @@ data class NetworkSnapshot(
     val transport: TransportType = TransportType.NONE,
     val hasValidatedInternet: Boolean = false,
     val isMetered: Boolean = false,
-    val changeTimestamp: Long = System.currentTimeMillis()
+    val changeTimestamp: Long = System.currentTimeMillis(),
+    val isVpnActive: Boolean = false
 )
 
 /**
@@ -72,13 +73,38 @@ class NetworkMonitor(context: Context) {
     fun readCurrentSnapshot(): NetworkSnapshot {
         return runCatching {
             val active = cm.activeNetwork ?: return NetworkSnapshot(isConnected = false, transport = TransportType.NONE)
-            val caps = cm.getNetworkCapabilities(active)
+            val activeCaps = cm.getNetworkCapabilities(active)
                 ?: return NetworkSnapshot(isConnected = false, transport = TransportType.NONE)
+            val vpnActive = activeCaps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+
+            // When the VPN is the default route, rank the available non-VPN network
+            // underneath it. This prevents the app from mistaking its own VPN transport
+            // for a physical Wi-Fi/mobile-network change and supports network-aware ranking.
+            val caps = if (vpnActive) {
+                cm.allNetworks.asSequence()
+                    .filter { it != active }
+                    .mapNotNull { network -> cm.getNetworkCapabilities(network) }
+                    .filter { candidate ->
+                        candidate.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                            !candidate.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+                    }
+                    .sortedWith(
+                        compareByDescending<NetworkCapabilities> {
+                            it.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                        }.thenByDescending {
+                            it.hasCapability(NetworkCapabilities.TRANSPORT_WIFI)
+                        }.thenBy {
+                            !it.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+                        }
+                    )
+                    .firstOrNull() ?: activeCaps
+            } else activeCaps
+
             val transport = when {
-                caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) -> TransportType.VPN
                 caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> TransportType.WIFI
                 caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> TransportType.CELLULAR
                 caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> TransportType.ETHERNET
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) -> TransportType.VPN
                 else -> TransportType.OTHER
             }
             val validated = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
@@ -88,7 +114,8 @@ class NetworkMonitor(context: Context) {
                 isConnected = internet,
                 transport = transport,
                 hasValidatedInternet = validated,
-                isMetered = metered
+                isMetered = metered,
+                isVpnActive = vpnActive
             )
         }.getOrDefault(NetworkSnapshot())
     }

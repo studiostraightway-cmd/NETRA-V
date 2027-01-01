@@ -32,13 +32,16 @@ import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -54,6 +57,9 @@ import com.example.core.CoreStatus
 import com.example.network.ConnectionPhase
 import com.example.network.ConnectionUiState
 import com.example.network.NetworkSnapshot
+import com.example.network.BestLocationAdvisor
+import com.example.network.BestLocationRecommendation
+import com.example.network.TransportType
 import com.example.storage.AppSettingsEntity
 import com.example.storage.ServerEntity
 import com.example.ui.components.ConnectOrb
@@ -81,7 +87,10 @@ fun DashboardScreen(
     settings: AppSettingsEntity,
     sourceCount: Int,
     publicIp: PublicIpUiState,
+    isProbing: Boolean,
     onRefreshPublicIp: () -> Unit,
+    onFindBestLocation: () -> Unit,
+    onSelectRecommendedServer: (ServerEntity) -> Unit,
     onToggleConnect: () -> Unit,
     onOpenServers: () -> Unit,
     onOpenSources: () -> Unit,
@@ -120,6 +129,9 @@ fun DashboardScreen(
         else -> selectedServer
     }
     val batterySaver = settings.batteryOptimizationMode.uppercase() in setOf("POWER_SAVER", "AGGRESSIVE", "BATTERY_SAVER")
+    val bestLocation = remember(allServers, settings, networkState) {
+        BestLocationAdvisor.recommend(allServers, settings, networkState)
+    }
 
     val securityLabel = when {
         connectionState.phase == ConnectionPhase.CONNECTED && settings.killSwitchEnabled -> strings.protected
@@ -377,6 +389,15 @@ fun DashboardScreen(
                         }
                     }
 
+                    BestLocationCard(
+                        strings = strings,
+                        recommendation = bestLocation,
+                        network = networkState,
+                        isProbing = isProbing,
+                        onFindBest = onFindBestLocation,
+                        onChoose = onSelectRecommendedServer
+                    )
+
                     PublicIpCard(
                         state = publicIp,
                         isRtl = strings.isRtl,
@@ -593,3 +614,213 @@ private fun PublicIpCard(
         }
     }
 }
+
+@Composable
+private fun BestLocationCard(
+    strings: AppStrings,
+    recommendation: BestLocationRecommendation?,
+    network: NetworkSnapshot,
+    isProbing: Boolean,
+    onFindBest: () -> Unit,
+    onChoose: (ServerEntity) -> Unit
+) {
+    val networkLabel = when (network.transport) {
+        TransportType.WIFI -> if (strings.isRtl) "Wi-Fi" else "Wi-Fi"
+        TransportType.CELLULAR -> if (strings.isRtl) "اینترنت همراه" else "Cellular"
+        TransportType.ETHERNET -> if (strings.isRtl) "Ethernet" else "Ethernet"
+        TransportType.VPN -> if (strings.isRtl) "شبکه VPN" else "VPN network"
+        TransportType.OTHER -> if (strings.isRtl) "شبکه دیگر" else "Other network"
+        TransportType.NONE -> if (strings.isRtl) "بدون شبکه" else "No network"
+    }
+    val networkHint = if (network.transport == TransportType.CELLULAR || network.isMetered) {
+        strings.bestLocationMobileHint
+    } else {
+        strings.bestLocationWifiHint
+    }
+
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(
+                1.dp,
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.28f),
+                RoundedCornerShape(20.dp)
+            )
+            .testTag("dashboard_best_location_card"),
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.24f),
+        tonalElevation = 1.dp
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(9.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = strings.bestLocationTitle,
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f)
+                )
+                StatusPill(
+                    label = if (network.isMetered) {
+                        if (strings.isRtl) "$networkLabel • حجمی" else "$networkLabel • Metered"
+                    } else networkLabel,
+                    color = MaterialTheme.colorScheme.secondary
+                )
+            }
+            Text(
+                text = strings.bestLocationSubtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            if (recommendation == null) {
+                Text(
+                    text = strings.bestLocationNeedsScan,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            } else {
+                val server = recommendation.server
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            if (server.countryCode == "UN") {
+                                Icon(
+                                    imageVector = Icons.Rounded.Public,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            } else {
+                                Text(
+                                    text = ConfigNormalizer.flagEmoji(server.countryCode),
+                                    style = MaterialTheme.typography.headlineSmall
+                                )
+                            }
+                        }
+                    }
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = server.countryName.takeIf { it.isNotBlank() && it != "Unknown" }
+                                ?: server.name,
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = server.name + " • " + server.protocol,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text(
+                            text = "${recommendation.score}/100",
+                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1
+                        )
+                        Text(
+                            text = if (strings.isRtl) "امتیاز مسیر" else "Route score",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    MetricCard(
+                        label = strings.ping,
+                        value = server.latencyMs?.let { "$it ms" } ?: "—",
+                        icon = Icons.Rounded.Speed,
+                        accent = YaldaMoonCyan,
+                        modifier = Modifier.weight(1f)
+                    )
+                    MetricCard(
+                        label = if (strings.isRtl) "نوسان" else "Jitter",
+                        value = server.jitterMs?.let { "$it ms" } ?: "—",
+                        icon = Icons.Rounded.Timer,
+                        accent = MaterialTheme.colorScheme.secondary,
+                        modifier = Modifier.weight(1f)
+                    )
+                    MetricCard(
+                        label = if (strings.isRtl) "افت بسته" else "Packet loss",
+                        value = server.packetLossPct?.let { "%.0f%%".format(it) } ?: "—",
+                        icon = Icons.Rounded.Public,
+                        accent = YaldaEmerald,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                val speedText = server.downloadMbps?.let {
+                    "${strings.bestLocationMeasuredSpeed}: %.1f Mbps".format(it)
+                } ?: strings.bestLocationNoSpeed
+                Text(
+                    text = speedText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    text = when (recommendation.evidence) {
+                        BestLocationRecommendation.Evidence.PREVIOUSLY_CONNECTED -> strings.bestLocationPreviousEvidence
+                        BestLocationRecommendation.Evidence.TCP_REACHABLE -> strings.bestLocationTcpEvidence
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            Text(
+                text = networkHint,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Button(
+                    onClick = onFindBest,
+                    enabled = !isProbing && network.isConnected,
+                    modifier = Modifier.weight(1f).testTag("dashboard_find_best_location")
+                ) {
+                    Text(if (isProbing) strings.bestLocationScanning else strings.bestLocationRefresh, maxLines = 1)
+                }
+                if (recommendation != null) {
+                    TextButton(
+                        onClick = { onChoose(recommendation.server) },
+                        enabled = !isProbing,
+                        modifier = Modifier.testTag("dashboard_choose_best_location")
+                    ) {
+                        Text(strings.bestLocationChoose, maxLines = 1)
+                    }
+                }
+            }
+            if (isProbing) {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            }
+        }
+    }
+}
+

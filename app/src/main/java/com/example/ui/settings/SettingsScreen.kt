@@ -334,7 +334,7 @@ fun SettingsScreen(
                 )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     FilterChip(
                         selected = isSpeedProfile,
@@ -349,7 +349,7 @@ fun SettingsScreen(
                                 )
                             }
                         },
-                        label = { Text(if (strings.isRtl) "سرعت" else "Speed") },
+                        label = { Text(if (strings.isRtl) "سرعت" else "Speed", maxLines = 1) },
                         modifier = Modifier.weight(1f).testTag("profile_speed")
                     )
                     FilterChip(
@@ -365,9 +365,14 @@ fun SettingsScreen(
                                 )
                             }
                         },
-                        label = { Text(if (strings.isRtl) "متعادل" else "Balanced") },
+                        label = { Text(if (strings.isRtl) "متعادل" else "Balanced", maxLines = 1) },
                         modifier = Modifier.weight(1f).testTag("profile_balanced")
                     )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
                     FilterChip(
                         selected = isRestrictedProfile,
                         onClick = {
@@ -386,7 +391,7 @@ fun SettingsScreen(
                                 )
                             }
                         },
-                        label = { Text(if (strings.isRtl) "شبکه محدود" else "Restricted") },
+                        label = { Text(if (strings.isRtl) "شبکه محدود" else "Restricted", maxLines = 1) },
                         modifier = Modifier.weight(1f).testTag("profile_restricted")
                     )
                     FilterChip(
@@ -406,7 +411,7 @@ fun SettingsScreen(
                                 )
                             }
                         },
-                        label = { Text(if (strings.isRtl) "محافظت" else "Protection") },
+                        label = { Text(if (strings.isRtl) "محافظت" else "Protection", maxLines = 1) },
                         modifier = Modifier.weight(1f).testTag("profile_protection")
                     )
                 }
@@ -639,30 +644,50 @@ fun SettingsScreen(
                 }
             }
 
-            SectionHeader(if (strings.isRtl) "درباره برنامه" else "About")
+            SectionHeader(if (strings.isRtl) "معرفی NETRA" else "About NETRA")
             SettingsGroup {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
                         Text(
-                            text = "${strings.appTitle} v${com.example.BuildConfig.VERSION_NAME}",
+                            text = "${strings.appTitle}  •  v${com.example.BuildConfig.VERSION_NAME}",
                             style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                            color = MaterialTheme.colorScheme.primary
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "Build ${com.example.BuildConfig.VERSION_CODE} • ${com.example.BuildConfig.APPLICATION_ID}",
-                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMonoFamily),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            text = if (strings.isRtl) {
+                                "اتصال امن اندروید با موتور Concord"
+                            } else {
+                                "Android VPN powered by the Concord engine"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2
+                        )
+                        Text(
+                            text = if (strings.isRtl) {
+                                "ساخت ${com.example.BuildConfig.VERSION_CODE}"
+                            } else {
+                                "Build ${com.example.BuildConfig.VERSION_CODE}"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1
                         )
                     }
                     TextButton(
                         onClick = onOpenHelp,
                         modifier = Modifier.testTag("settings_about_help_button")
                     ) {
-                        Text(strings.navHelp)
+                        Text(strings.navHelp, maxLines = 1)
                     }
                 }
             }
