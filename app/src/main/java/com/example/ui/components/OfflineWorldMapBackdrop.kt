@@ -1,6 +1,7 @@
 package com.example.ui.components
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -52,6 +53,8 @@ fun OfflineWorldMapBackdrop(
     val isLive = phase == ConnectionPhase.CONNECTED ||
         phase == ConnectionPhase.CONNECTING ||
         phase == ConnectionPhase.RECOVERING
+    val landTint = MaterialTheme.colorScheme.onSurfaceVariant
+    val pinTint = MaterialTheme.colorScheme.primary
 
     Canvas(
         modifier = modifier.drawWithCache {
@@ -101,10 +104,10 @@ fun OfflineWorldMapBackdrop(
                 }
 
                 landPaths.forEach { path ->
-                    drawPath(path, color = Color(0xFF6E9DAD).copy(alpha = 0.115f))
+                    drawPath(path, color = landTint.copy(alpha = 0.115f))
                     drawPath(
                         path,
-                        color = Color(0xFF9ABAC4).copy(alpha = 0.15f),
+                        color = landTint.copy(alpha = 0.15f),
                         style = borderStroke
                     )
                 }
@@ -113,7 +116,7 @@ fun OfflineWorldMapBackdrop(
                     val x = mapLeft + ((marker.point.longitude + 180f) / 360f) * mapWidth
                     val y = mapTop + ((90f - marker.point.latitude.coerceIn(-84f, 84f)) / 180f) * mapHeight
                     val isSelected = marker.selected
-                    val core = if (isSelected && isLive) Color(0xFF86EFAC) else Color(0xFF74C8F5)
+                    val core = if (isSelected && isLive) Color(0xFF86EFAC) else pinTint
                     val baseRadius = if (isSelected) 3.8.dp.toPx() else 2.3.dp.toPx()
                     val haloRadius = baseRadius + if (isSelected) 8.dp.toPx() else 3.5.dp.toPx()
 
