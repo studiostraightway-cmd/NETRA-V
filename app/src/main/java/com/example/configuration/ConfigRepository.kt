@@ -278,6 +278,10 @@ class ConfigRepository(
         return runCatching { secureStorage.decrypt(server.encryptedRawConfig) }.getOrDefault("")
     }
 
+    suspend fun deleteServer(serverId: Long) {
+        db.serverDao().deleteById(serverId)
+    }
+
     suspend fun updateServerHealth(server: ServerEntity) {
         db.serverDao().update(server)
     }
